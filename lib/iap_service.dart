@@ -13,7 +13,7 @@ class IapService {
   /// Set to `true` for Closed Testing builds so every tester who opens the app
   /// automatically receives permanent Pro access persisted in `app_settings.json`.
   /// Flip to `false` when releasing to public Production — existing testers keep Pro forever.
-  static const bool grantEarlyTesterPro = false;
+  static const bool grantEarlyTesterPro = true;
 
   final InAppPurchase _iap = InAppPurchase.instance;
   StreamSubscription<List<PurchaseDetails>>? _subscription;
