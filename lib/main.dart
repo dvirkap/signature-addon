@@ -6121,19 +6121,23 @@ class _SignatureCropEditorScreenState extends State<SignatureCropEditorScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('עריכה וניקוי רקע חתימה'),
-        centerTitle: true,
-        actions: [
-          if (!_isLoading && !_isSaving)
-            IconButton(
-              icon: const Icon(Icons.check, color: Colors.green, size: 28),
-              onPressed: _onSave,
-              tooltip: 'אשר ושמור',
-            ),
-        ],
-      ),
+    final c = AppColors.of(context);
+    final isRtlLang = isRtl(appLanguage.value);
+    return Directionality(
+      textDirection: isRtlLang ? TextDirection.rtl : TextDirection.ltr,
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(getStr('crop_clean_title')),
+          centerTitle: true,
+          actions: [
+            if (!_isLoading && !_isSaving)
+              IconButton(
+                icon: Icon(Icons.check_rounded, color: c.success, size: 28),
+                onPressed: _onSave,
+                tooltip: getStr('crop_clean_save_tooltip'),
+              ),
+          ],
+        ),
       body: SafeArea(
         child: _isLoading
             ? const Center(child: CircularProgressIndicator())
@@ -6277,27 +6281,25 @@ class _SignatureCropEditorScreenState extends State<SignatureCropEditorScreen> {
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               // 1. Ink color picker
-                              const Text(
-                                'בחר צבע דיו:',
-                                style: TextStyle(fontWeight: FontWeight.bold),
-                                textDirection: TextDirection.rtl,
+                              Text(
+                                getStr('select_ink_color'),
+                                style: TextStyle(fontWeight: FontWeight.w700, color: c.textPrimary),
                               ),
                               const SizedBox(height: 6),
                               Row(
                                 children: [
-                                  _inkColorButton('מקורי', 'original'),
+                                  _inkColorButton(getStr('ink_original'), 'original'),
                                   const SizedBox(width: 8),
-                                  _inkColorButton('שחור', 'black'),
+                                  _inkColorButton(getStr('ink_black'), 'black'),
                                   const SizedBox(width: 8),
-                                  _inkColorButton('כחול', 'blue'),
+                                  _inkColorButton(getStr('ink_blue'), 'blue'),
                                 ],
                               ),
                               const SizedBox(height: 12),
                               // 2. Sensitivity Slider
-                              const Text(
-                                'רגישות ניקוי רקע:',
-                                style: TextStyle(fontWeight: FontWeight.bold),
-                                textDirection: TextDirection.rtl,
+                              Text(
+                                getStr('sensitivity'),
+                                style: TextStyle(fontWeight: FontWeight.w700, color: c.textPrimary),
                               ),
                               Slider(
                                 value: _thresholdValue,
@@ -6312,10 +6314,9 @@ class _SignatureCropEditorScreenState extends State<SignatureCropEditorScreen> {
                               ),
                               const SizedBox(height: 8),
                               // 3. Live Preview
-                              const Text(
-                                'תצוגה מקדימה (שקוף):',
-                                style: TextStyle(fontWeight: FontWeight.bold),
-                                textDirection: TextDirection.rtl,
+                              Text(
+                                getStr('preview_transparent'),
+                                style: TextStyle(fontWeight: FontWeight.w700, color: c.textPrimary),
                               ),
                               const SizedBox(height: 6),
                               Expanded(
@@ -6343,36 +6344,24 @@ class _SignatureCropEditorScreenState extends State<SignatureCropEditorScreen> {
                     ],
                   ),
                   if (_isSaving)
-                    Container(
-                      color: Colors.black54,
-                      child: const Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            CircularProgressIndicator(),
-                            SizedBox(height: 16),
-                            Text(
-                              'שומר ומנקה חתימה...',
-                              style: TextStyle(color: Colors.white, fontSize: 16),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+                    AppLoadingOverlay(message: getStr('saving_cleaning')),
                 ],
               ),
+        ),
       ),
     );
   }
 
   Widget _inkColorButton(String text, String value) {
     final isSelected = _inkColor == value;
+    final c = AppColors.of(context);
     return Expanded(
       child: ElevatedButton(
         style: ElevatedButton.styleFrom(
-          backgroundColor: isSelected ? Theme.of(context).primaryColor : Colors.grey[200],
-          foregroundColor: isSelected ? Colors.white : Colors.black87,
-          elevation: isSelected ? 3 : 0,
+          backgroundColor: isSelected ? c.brandPrimary : c.surfaceSubtle,
+          foregroundColor: isSelected ? c.onBrandPrimary : c.textPrimary,
+          elevation: 0,
+          side: BorderSide(color: isSelected ? c.brandPrimary : c.border),
         ),
         onPressed: () {
           setState(() {

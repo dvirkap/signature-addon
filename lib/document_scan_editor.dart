@@ -3,7 +3,9 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
+import 'app_theme.dart';
 import 'main.dart';
+import 'ui_components.dart';
 
 class ScanEditorResult {
   final Uint8List processedBytes;
@@ -368,20 +370,20 @@ class _DocumentScanEditorScreenState extends State<DocumentScanEditorScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isRtl = appLanguage.value == 'he';
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final theme = Theme.of(context);
+    final isRtlLang = isRtl(appLanguage.value);
+    final isHe = appLanguage.value == 'he';
+    final c = AppColors.of(context);
 
     return Directionality(
-      textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
+      textDirection: isRtlLang ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
-        backgroundColor: theme.scaffoldBackgroundColor,
+        backgroundColor: c.canvasBg,
         appBar: AppBar(
           title: Text(getStr('scan_editor_title')),
           centerTitle: true,
           actions: [
             IconButton(
-              icon: const Icon(Icons.check, color: Color(0xFF10B981), size: 28),
+              icon: Icon(Icons.check_rounded, color: c.success, size: 28),
               onPressed: _isLoading ? null : _processAndConfirm,
               tooltip: getStr('save'),
             ),
@@ -395,38 +397,37 @@ class _DocumentScanEditorScreenState extends State<DocumentScanEditorScreen> {
                   // Top quick actions
                   Container(
                     margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                     decoration: BoxDecoration(
-                      color: theme.colorScheme.surface,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: isDark ? const Color(0xFF334155) : const Color(0xFFEEF2F6),
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(isDark ? 0.2 : 0.04),
-                          blurRadius: 10,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
+                      color: c.surface,
+                      borderRadius: BorderRadius.circular(AppRadius.card),
+                      border: Border.all(color: c.border, width: 1),
                     ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: [
-                        IconButton(
-                          icon: Icon(Icons.rotate_right_rounded, color: theme.colorScheme.primary),
-                          onPressed: _rotateClockwise,
-                          tooltip: getStr('rotate'),
-                        ),
-                        IconButton(
-                          icon: Icon(Icons.fullscreen_rounded, color: theme.colorScheme.primary),
-                          onPressed: _resetToFullImage,
-                          tooltip: isRtl ? 'בחר את כל התמונה' : 'Select Full Image',
-                        ),
-                        _buildFilterButton('original', getStr('filter_original')),
-                        _buildFilterButton('bw', getStr('filter_bw')),
-                        _buildFilterButton('enhanced', getStr('filter_magic')),
-                      ],
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        children: [
+                          IconButton(
+                            icon: Icon(Icons.rotate_right_rounded, color: c.brandPrimary),
+                            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                            onPressed: _rotateClockwise,
+                            tooltip: getStr('rotate'),
+                          ),
+                          IconButton(
+                            icon: Icon(Icons.fullscreen_rounded, color: c.brandPrimary),
+                            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                            onPressed: _resetToFullImage,
+                            tooltip: isHe ? 'בחר את כל התמונה' : 'Select Full Image',
+                          ),
+                          const SizedBox(width: 4),
+                          _buildFilterButton('original', getStr('filter_original')),
+                          const SizedBox(width: 4),
+                          _buildFilterButton('bw', getStr('filter_bw')),
+                          const SizedBox(width: 4),
+                          _buildFilterButton('enhanced', getStr('filter_magic')),
+                        ],
+                      ),
                     ),
                   ),
                     // Interactive Cropping Workspace
@@ -525,30 +526,7 @@ class _DocumentScanEditorScreenState extends State<DocumentScanEditorScreen> {
                   ],
                 ),
                 if (_isLoading)
-                  Container(
-                    color: Colors.black45,
-                    child: Center(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-                        decoration: BoxDecoration(
-                          color: theme.colorScheme.surface,
-                          borderRadius: BorderRadius.circular(16),
-                          boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 10)],
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            CircularProgressIndicator(color: theme.colorScheme.primary),
-                            const SizedBox(height: 12),
-                            Text(
-                              isRtl ? 'מעבד דף...' : 'Processing page...',
-                              style: const TextStyle(fontWeight: FontWeight.bold),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
+                  AppLoadingOverlay(message: isHe ? 'מעבד דף…' : 'Processing page…'),
               ],
             ),
           ),
@@ -558,13 +536,14 @@ class _DocumentScanEditorScreenState extends State<DocumentScanEditorScreen> {
 
   Widget _buildFilterButton(String type, String label) {
     final bool isSelected = _filter == type;
-    final theme = Theme.of(context);
+    final c = AppColors.of(context);
     return TextButton(
       style: TextButton.styleFrom(
-        foregroundColor: isSelected ? Colors.white : theme.colorScheme.onSurface,
-        backgroundColor: isSelected ? theme.colorScheme.primary : Colors.transparent,
+        foregroundColor: isSelected ? c.onBrandPrimary : c.textPrimary,
+        backgroundColor: isSelected ? c.brandPrimary : Colors.transparent,
+        minimumSize: const Size(44, 40),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.chip)),
       ),
       onPressed: () => setState(() => _filter = type),
       child: Text(label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),

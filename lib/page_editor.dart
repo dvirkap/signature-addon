@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
 import 'package:image_picker/image_picker.dart';
+import 'app_theme.dart';
 import 'main.dart';
 import 'document_scan_editor.dart';
 import 'package:pdfx/pdfx.dart' as pdfx;
@@ -598,18 +599,14 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
       );
     }
 
+    final c = AppColors.of(context);
     return Card(
       key: ValueKey(item),
-      elevation: 1,
-      margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
+      elevation: 0,
+      margin: const EdgeInsets.symmetric(vertical: 5, horizontal: 12),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(
-          color: Theme.of(context).brightness == Brightness.dark
-              ? const Color(0xFF334155)
-              : const Color(0xFFEEF2F6),
-          width: 1.2,
-        ),
+        borderRadius: BorderRadius.circular(AppRadius.card),
+        side: BorderSide(color: c.border, width: 1),
       ),
       child: Padding(
         padding: const EdgeInsets.all(8.0),
@@ -618,29 +615,22 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
             // 1. Drag Handle
             ReorderableDragStartListener(
               index: index,
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 12, vertical: 16),
-                child: Icon(Icons.drag_indicator, color: Colors.grey),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 16),
+                child: Icon(Icons.drag_indicator, color: c.textSecondary),
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
             // 2. Thumbnail
             SizedBox(
-              width: 70,
-              height: 90,
+              width: 66,
+              height: 86,
               child: Center(
                 child: AspectRatio(
                   aspectRatio: isEffectivelyLandscape ? 1.414 : 0.707,
                   child: Container(
                     decoration: BoxDecoration(
-                      border: Border.all(color: Colors.grey[300]!),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.05),
-                          blurRadius: 2,
-                          offset: const Offset(0, 1),
-                        )
-                      ],
+                      border: Border.all(color: c.border),
                     ),
                     child: RotatedBox(
                       quarterTurns: item.rotationDegrees ~/ 90,
@@ -650,7 +640,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                 ),
               ),
             ),
-            const SizedBox(width: 16),
+            const SizedBox(width: 14),
             // 3. Info (Page Number)
             Expanded(
               child: Column(
@@ -658,48 +648,57 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                 children: [
                   Text(
                     '${getStr('page_indicator_simple')} ${index + 1}',
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 15,
+                      color: c.textPrimary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
                   if (item.isBlank)
                     Text(
                       getStr('insert_blank'),
-                      style: TextStyle(color: Colors.grey[500], fontSize: 12),
+                      style: TextStyle(color: c.textSecondary, fontSize: 12),
                     )
                   else if (item.imageBytes != null)
                     Text(
                       getStr('scan_page'),
-                      style: TextStyle(color: Colors.grey[500], fontSize: 12),
+                      style: TextStyle(color: c.textSecondary, fontSize: 12),
                     )
                   else if (isLandscape)
                     Text(
-                      'לרוחב (Landscape)',
-                      style: TextStyle(color: Colors.grey[500], fontSize: 12),
+                      appLanguage.value == 'he' ? 'לרוחב (Landscape)' : 'Landscape',
+                      style: TextStyle(color: c.textSecondary, fontSize: 12),
                     ),
                 ],
               ),
             ),
-            // 4. Action buttons
+            // 4. Action buttons (44x44px touch targets)
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (item.scanOriginalBytes != null)
                   IconButton(
-                    icon: const Icon(Icons.crop, size: 20, color: Colors.indigoAccent),
+                    icon: Icon(Icons.crop_rounded, size: 20, color: c.brandPrimary),
+                    constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
                     onPressed: () => _openRetroactiveScanEditor(index, item),
-                    tooltip: 'עריכת סריקה',
+                    tooltip: appLanguage.value == 'he' ? 'עריכת סריקה' : 'Edit scan',
                   ),
                 IconButton(
-                  icon: const Icon(Icons.rotate_left, size: 20),
+                  icon: Icon(Icons.rotate_left_rounded, size: 20, color: c.textPrimary),
+                  constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
                   onPressed: () => _rotatePageCounterClockwise(index),
                   tooltip: getStr('rotate_counter'),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.rotate_right, size: 20),
+                  icon: Icon(Icons.rotate_right_rounded, size: 20, color: c.textPrimary),
+                  constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
                   onPressed: () => _rotatePageClockwise(index),
                   tooltip: getStr('rotate_clockwise'),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.delete, size: 20, color: Colors.red),
+                  icon: Icon(Icons.delete_outline_rounded, size: 20, color: c.danger),
+                  constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
                   onPressed: () => _deletePage(index),
                   tooltip: getStr('delete_page'),
                 ),
@@ -728,9 +727,9 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isRtl = appLanguage.value == 'he';
+    final isRtlLang = isRtl(appLanguage.value);
     return Directionality(
-      textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
+      textDirection: isRtlLang ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
         appBar: AppBar(
           title: Text(getStr('page_editor_title')),

@@ -2,7 +2,10 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
-import 'main.dart'; // For getStr, appLanguage, SignatureStorage
+import 'app_theme.dart';
+import 'iap_service.dart';
+import 'main.dart'; // For getStr, appLanguage, isRtl, SignatureStorage
+import 'ui_components.dart';
 
 enum StampShape {
   doubleCircle,
@@ -117,18 +120,17 @@ class _BusinessStampGeneratorScreenState extends State<BusinessStampGeneratorScr
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(getStr('stamp_saved_success')),
-            backgroundColor: Colors.green,
+            backgroundColor: AppColors.of(context).success,
           ),
         );
         Navigator.pop(context, bytes);
       }
     } catch (e) {
-      debugPrint('Error saving stamp: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('${getStr('error')}: $e'),
-            backgroundColor: Colors.red,
+            content: Text(friendlyErrorMessage(e, fallbackMessage: getStr('generic_error'))),
+            backgroundColor: AppColors.of(context).danger,
           ),
         );
       }
@@ -141,234 +143,198 @@ class _BusinessStampGeneratorScreenState extends State<BusinessStampGeneratorScr
 
   @override
   Widget build(BuildContext context) {
-    final isRtl = appLanguage.value == 'he';
-    final quickTexts = isRtl ? _quickCenterTextsHe : _quickCenterTextsEn;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final theme = Theme.of(context);
+    final isRtlLang = isRtl(appLanguage.value);
+    final isHe = appLanguage.value == 'he';
+    final quickTexts = isHe ? _quickCenterTextsHe : _quickCenterTextsEn;
+    final c = AppColors.of(context);
 
     return Directionality(
-      textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
+      textDirection: isRtlLang ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
         appBar: AppBar(
           title: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                getStr('business_stamp_generator'),
-                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+              Flexible(
+                child: Text(
+                  getStr('business_stamp_generator'),
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17),
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
               const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)]),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: const Text(
-                  'PRO',
-                  style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
-                ),
-              ),
+              ProBadge(isPro: IapService.instance.isPro.value, compact: true),
             ],
           ),
           actions: [
             TextButton.icon(
               onPressed: _isSaving ? null : _saveStamp,
               icon: _isSaving
-                  ? const SizedBox(
+                  ? SizedBox(
                       width: 16,
                       height: 16,
-                      child: CircularProgressIndicator(color: Color(0xFF6366F1), strokeWidth: 2),
+                      child: CircularProgressIndicator(color: c.brandPrimary, strokeWidth: 2),
                     )
-                  : const Icon(Icons.check, color: Color(0xFF6366F1)),
+                  : Icon(Icons.check_rounded, color: c.brandPrimary),
               label: Text(
                 getStr('save_stamp'),
-                style: const TextStyle(color: Color(0xFF6366F1), fontWeight: FontWeight.bold),
+                style: TextStyle(color: c.brandPrimary, fontWeight: FontWeight.w700),
               ),
             ),
           ],
         ),
         body: SingleChildScrollView(
-          padding: const EdgeInsets.all(20.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // Stamp Live Preview Card (Always pure white background so ink is 100% visible)
-              Container(
-                height: 250,
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(
-                    color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-                    width: 1.5,
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(isDark ? 0.3 : 0.06),
-                      blurRadius: 16,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                child: Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(12.0),
-                    child: CustomPaint(
-                      size: const Size(220, 220),
-                      painter: StampPainter(
-                        businessName: _businessNameController.text.trim(),
-                        idNumber: _idNumberController.text.trim(),
-                        centerText: _centerTextController.text.trim(),
-                        dateText: _includeDate ? _getFormattedDate() : null,
-                        shape: _shape,
-                        color: _inkColor,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 24),
-
-              // Shape Selector
-              _buildSectionTitle(getStr('stamp_shape')),
-              const SizedBox(height: 10),
-              Row(
+          padding: const EdgeInsets.all(20),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 680),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _buildShapeOption(StampShape.doubleCircle, getStr('shape_circle'), Icons.radio_button_checked),
-                  const SizedBox(width: 10),
-                  _buildShapeOption(StampShape.oval, getStr('shape_oval'), Icons.circle_outlined),
-                  const SizedBox(width: 10),
-                  _buildShapeOption(StampShape.roundedRectangle, getStr('shape_rectangle'), Icons.crop_portrait_rounded),
-                ],
-              ),
-              const SizedBox(height: 20),
-
-              // Ink Color Selector
-              _buildSectionTitle(getStr('ink_color')),
-              const SizedBox(height: 10),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: _availableColors.map((color) {
-                  final isSelected = _inkColor.value == color.value;
-                  return GestureDetector(
-                    onTap: () => setState(() => _inkColor = color),
-                    child: Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        color: color,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: isSelected ? const Color(0xFF6366F1) : Colors.transparent,
-                          width: 3,
-                        ),
-                        boxShadow: isSelected
-                            ? [
-                                BoxShadow(
-                                  color: color.withOpacity(0.5),
-                                  blurRadius: 8,
-                                  spreadRadius: 2,
-                                ),
-                              ]
-                            : [],
-                      ),
-                      child: isSelected ? const Icon(Icons.check, color: Colors.white, size: 20) : null,
+                  // Stamp Live Preview Card (always pure white paper so ink is 100% legible)
+                  Container(
+                    height: 240,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(AppRadius.card),
+                      border: Border.all(color: c.border, width: 1.2),
                     ),
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 24),
-
-              // Text Inputs
-              _buildSectionTitle(getStr('stamp_details')),
-              const SizedBox(height: 10),
-              _buildTextField(
-                controller: _businessNameController,
-                label: getStr('business_name_label'),
-                icon: Icons.business,
-              ),
-              const SizedBox(height: 12),
-              _buildTextField(
-                controller: _idNumberController,
-                label: getStr('business_id_label'),
-                icon: Icons.badge,
-              ),
-              const SizedBox(height: 12),
-              _buildTextField(
-                controller: _centerTextController,
-                label: getStr('center_status_label'),
-                icon: Icons.edit_note,
-              ),
-              const SizedBox(height: 12),
-
-              // Quick Status Chips
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: quickTexts.map((text) {
-                    return Padding(
-                      padding: const EdgeInsets.only(left: 8.0),
-                      child: ActionChip(
-                        label: Text(
-                          text,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: isDark ? Colors.white : const Color(0xFF334155),
-                            fontWeight: FontWeight.w600,
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: CustomPaint(
+                          size: const Size(212, 212),
+                          painter: StampPainter(
+                            businessName: _businessNameController.text.trim(),
+                            idNumber: _idNumberController.text.trim(),
+                            centerText: _centerTextController.text.trim(),
+                            dateText: _includeDate ? _getFormattedDate() : null,
+                            shape: _shape,
+                            color: _inkColor,
                           ),
                         ),
-                        backgroundColor: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
-                        side: BorderSide(
-                          color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-                        ),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                        onPressed: () {
-                          setState(() {
-                            _centerTextController.text = text;
-                          });
-                        },
                       ),
-                    );
-                  }).toList(),
-                ),
-              ),
-              const SizedBox(height: 14),
-
-              // Date toggle
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(
-                  getStr('include_current_date'),
-                  style: TextStyle(
-                    color: theme.colorScheme.onSurface,
-                    fontWeight: FontWeight.w600,
+                    ),
                   ),
-                ),
-                value: _includeDate,
-                activeColor: const Color(0xFF6366F1),
-                onChanged: (val) => setState(() => _includeDate = val),
-              ),
-              const SizedBox(height: 24),
+                  const SizedBox(height: 24),
 
-              // Big Save Button
-              ElevatedButton.icon(
-                onPressed: _isSaving ? null : _saveStamp,
-                icon: const Icon(Icons.save_alt),
-                label: Text(
-                  getStr('save_to_stamp_bank'),
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF6366F1),
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                  elevation: 3,
-                ),
+                  _buildSectionTitle(getStr('stamp_shape')),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      _buildShapeOption(StampShape.doubleCircle, getStr('shape_circle'), Icons.radio_button_checked),
+                      const SizedBox(width: 10),
+                      _buildShapeOption(StampShape.oval, getStr('shape_oval'), Icons.circle_outlined),
+                      const SizedBox(width: 10),
+                      _buildShapeOption(StampShape.roundedRectangle, getStr('shape_rectangle'), Icons.crop_portrait_rounded),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+
+                  _buildSectionTitle(getStr('ink_color')),
+                  const SizedBox(height: 10),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: _availableColors.map((color) {
+                      final isSelected = _inkColor.toARGB32() == color.toARGB32();
+                      return Semantics(
+                        label: 'Stamp ink color',
+                        selected: isSelected,
+                        button: true,
+                        child: GestureDetector(
+                          onTap: () => setState(() => _inkColor = color),
+                          child: Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              color: color,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: isSelected ? c.brandPrimary : c.border,
+                                width: isSelected ? 3 : 1.5,
+                              ),
+                            ),
+                            child: isSelected ? const Icon(Icons.check_rounded, color: Colors.white, size: 20) : null,
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 24),
+
+                  _buildSectionTitle(getStr('stamp_details')),
+                  const SizedBox(height: 10),
+                  _buildTextField(
+                    controller: _businessNameController,
+                    label: getStr('business_name_label'),
+                    icon: Icons.business_outlined,
+                  ),
+                  const SizedBox(height: 12),
+                  _buildTextField(
+                    controller: _idNumberController,
+                    label: getStr('business_id_label'),
+                    icon: Icons.badge_outlined,
+                  ),
+                  const SizedBox(height: 12),
+                  _buildTextField(
+                    controller: _centerTextController,
+                    label: getStr('center_status_label'),
+                    icon: Icons.edit_note_rounded,
+                  ),
+                  const SizedBox(height: 12),
+
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: quickTexts.map((text) {
+                        return Padding(
+                          padding: const EdgeInsetsDirectional.only(end: 8),
+                          child: ActionChip(
+                            label: Text(
+                              text,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: c.textPrimary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            backgroundColor: c.surfaceSubtle,
+                            side: BorderSide(color: c.border),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.chip)),
+                            onPressed: () {
+                              setState(() => _centerTextController.text = text);
+                            },
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      getStr('include_current_date'),
+                      style: TextStyle(
+                        color: c.textPrimary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    value: _includeDate,
+                    onChanged: (val) => setState(() => _includeDate = val),
+                  ),
+                  const SizedBox(height: 24),
+
+                  ElevatedButton.icon(
+                    onPressed: _isSaving ? null : _saveStamp,
+                    icon: const Icon(Icons.save_alt_rounded),
+                    label: Text(getStr('save_to_stamp_bank')),
+                    style: ElevatedButton.styleFrom(minimumSize: const Size(double.infinity, 52)),
+                  ),
+                  const SizedBox(height: 20),
+                ],
               ),
-              const SizedBox(height: 20),
-            ],
+            ),
           ),
         ),
       ),
@@ -376,11 +342,10 @@ class _BusinessStampGeneratorScreenState extends State<BusinessStampGeneratorScr
   }
 
   Widget _buildSectionTitle(String title) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Text(
       title,
       style: TextStyle(
-        color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
+        color: AppColors.of(context).textSecondary,
         fontWeight: FontWeight.w700,
         fontSize: 13,
       ),
@@ -389,57 +354,47 @@ class _BusinessStampGeneratorScreenState extends State<BusinessStampGeneratorScr
 
   Widget _buildShapeOption(StampShape shape, String label, IconData icon) {
     final isSelected = _shape == shape;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final c = AppColors.of(context);
 
     return Expanded(
-      child: InkWell(
-        onTap: () => setState(() => _shape = shape),
-        borderRadius: BorderRadius.circular(16),
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
-          decoration: BoxDecoration(
-            color: isSelected
-                ? const Color(0xFF6366F1)
-                : (isDark ? const Color(0xFF1E293B) : Colors.white),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: isSelected
-                  ? const Color(0xFF6366F1)
-                  : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)),
-              width: 1.2,
+      child: Material(
+        color: isSelected ? c.brandPrimary : c.surface,
+        borderRadius: BorderRadius.circular(AppRadius.control),
+        child: InkWell(
+          onTap: () => setState(() => _shape = shape),
+          borderRadius: BorderRadius.circular(AppRadius.control),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 72),
+            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(AppRadius.control),
+              border: Border.all(
+                color: isSelected ? c.brandPrimary : c.border,
+                width: 1,
+              ),
             ),
-            boxShadow: isSelected
-                ? [
-                    BoxShadow(
-                      color: const Color(0xFF6366F1).withOpacity(0.35),
-                      blurRadius: 8,
-                      offset: const Offset(0, 3),
-                    ),
-                  ]
-                : [],
-          ),
-          child: Column(
-            children: [
-              Icon(
-                icon,
-                color: isSelected
-                    ? Colors.white
-                    : (isDark ? Colors.white70 : const Color(0xFF64748B)),
-                size: 24,
-              ),
-              const SizedBox(height: 6),
-              Text(
-                label,
-                style: TextStyle(
-                  color: isSelected
-                      ? Colors.white
-                      : (isDark ? Colors.grey[300] : const Color(0xFF334155)),
-                  fontSize: 12,
-                  fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  icon,
+                  color: isSelected ? c.onBrandPrimary : c.textSecondary,
+                  size: 22,
                 ),
-                textAlign: TextAlign.center,
-              ),
-            ],
+                const SizedBox(height: 6),
+                Text(
+                  label,
+                  style: TextStyle(
+                    color: isSelected ? c.onBrandPrimary : c.textPrimary,
+                    fontSize: 12,
+                    fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                  ),
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -451,44 +406,15 @@ class _BusinessStampGeneratorScreenState extends State<BusinessStampGeneratorScr
     required String label,
     required IconData icon,
   }) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final c = AppColors.of(context);
 
     return TextField(
       controller: controller,
-      style: TextStyle(
-        color: isDark ? Colors.white : const Color(0xFF0F172A),
-        fontSize: 14,
-      ),
+      style: TextStyle(color: c.textPrimary, fontSize: 14),
       onChanged: (_) => setState(() {}),
       decoration: InputDecoration(
         labelText: label,
-        labelStyle: TextStyle(
-          color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
-          fontSize: 13,
-        ),
-        prefixIcon: Icon(icon, color: const Color(0xFF6366F1), size: 20),
-        filled: true,
-        fillColor: isDark ? const Color(0xFF1E293B) : Colors.white,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: BorderSide(
-            color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-          ),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: BorderSide(
-            color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-          ),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: const BorderSide(
-            color: Color(0xFF6366F1),
-            width: 1.5,
-          ),
-        ),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        prefixIcon: Icon(icon, color: c.brandPrimary, size: 20),
       ),
     );
   }

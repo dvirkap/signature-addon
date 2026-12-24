@@ -1,8 +1,11 @@
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
-import 'main.dart'; // For getStr, appLanguage, SignatureStorage, getSignatureLabel
-import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
+import 'app_theme.dart';
+import 'iap_service.dart';
+import 'main.dart'; // For getStr, appLanguage, isRtl, SignatureStorage, getSignatureLabel
+import 'signature_draw_screen.dart';
+import 'ui_components.dart';
 
 enum BatchPlacementCorner {
   bottomLeft,
@@ -139,258 +142,192 @@ class _BatchSignDialogState extends State<BatchSignDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final isRtl = appLanguage.value == 'he';
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final theme = Theme.of(context);
+    final isRtlLang = isRtl(appLanguage.value);
+    final c = AppColors.of(context);
 
-    return Directionality(
-      textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
-      child: Container(
-        height: MediaQuery.of(context).size.height * 0.85,
-        decoration: BoxDecoration(
-          color: theme.colorScheme.surface,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.15),
-              blurRadius: 20,
-              offset: const Offset(0, -4),
-            ),
-          ],
-        ),
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // Handle bar
-            Center(
-              child: Container(
-                width: 44,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: isDark ? Colors.grey[700] : Colors.grey[300],
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            // Header with PRO badge
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
+    return AppBottomSheetShell(
+      textDirection: isRtlLang ? TextDirection.rtl : TextDirection.ltr,
+      title: getStr('batch_sign_title'),
+      titleLeading: Icon(Icons.layers_rounded, color: c.brandPrimary, size: 22),
+      titleTrailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ProBadge(isPro: IapService.instance.isPro.value, compact: true),
+          IconButton(
+            onPressed: () => Navigator.pop(context),
+            icon: Icon(Icons.close_rounded, color: c.textSecondary),
+          ),
+        ],
+      ),
+      isScrollable: true,
+      maxHeightFraction: 0.85,
+      footer: ElevatedButton.icon(
+        onPressed: _selectedBytes == null
+            ? null
+            : () {
+                final config = BatchSignConfig(
+                  signatureBytes: _selectedBytes!,
+                  corner: _corner,
+                  pageRule: _pageRule,
+                  totalPages: widget.totalPages,
+                  customStartPage: _customStart,
+                  customEndPage: _customEnd,
+                  relativeWidth: _relativeWidth,
+                );
+                Navigator.pop(context, config);
+              },
+        icon: const Icon(Icons.done_all_rounded),
+        label: Text(getStr('apply_batch_sign')),
+        style: ElevatedButton.styleFrom(minimumSize: const Size(double.infinity, 50)),
+      ),
+      child: _isLoading
+          ? Padding(
+              padding: const EdgeInsets.symmetric(vertical: 48),
+              child: Center(child: CircularProgressIndicator(color: c.brandPrimary)),
+            )
+          : _savedSignatures.isEmpty
+              ? AppEmptyState(
+                  icon: Icons.draw_outlined,
+                  title: getStr('no_saved_signatures_prompt'),
+                  subtitle: getStr('no_signatures_draw_cta'),
+                  primaryActionLabel: getStr('draw_signature_cta'),
+                  primaryActionIcon: Icons.draw_rounded,
+                  onPrimaryAction: () async {
+                    final processed = await Navigator.push<Uint8List>(
+                      context,
+                      MaterialPageRoute(builder: (context) => const SignatureDrawScreen()),
+                    );
+                    if (processed != null && mounted) {
+                      await SignatureStorage.saveSignature(processed, process: false);
+                      await _loadSignatures();
+                    }
+                  },
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.auto_awesome, color: Color(0xFF6366F1), size: 22),
-                    const SizedBox(width: 8),
-                    Text(
-                      getStr('batch_sign_title'),
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: theme.colorScheme.onSurface,
+                    // 1. Signature Picker
+                    _buildSectionTitle(getStr('select_signature_or_initials')),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      height: 86,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: _savedSignatures.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 8),
+                        itemBuilder: (context, index) {
+                          final file = _savedSignatures[index];
+                          final isSelected = _selectedFile?.path == file.path;
+                          return InkWell(
+                            onTap: () => _onSelectSignature(file),
+                            borderRadius: BorderRadius.circular(AppRadius.control),
+                            child: Container(
+                              width: 104,
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(AppRadius.control),
+                                border: Border.all(
+                                  color: isSelected ? c.brandPrimary : c.border,
+                                  width: isSelected ? 2.5 : 1,
+                                ),
+                              ),
+                              padding: const EdgeInsets.all(8),
+                              child: Image.file(file, fit: BoxFit.contain),
+                            ),
+                          );
+                        },
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)]),
-                        borderRadius: BorderRadius.circular(6),
+                    const SizedBox(height: 18),
+
+                    // 2. Corner Placement
+                    _buildSectionTitle(getStr('placement_position')),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        _buildCornerChip(BatchPlacementCorner.bottomLeft, getStr('corner_bottom_left')),
+                        _buildCornerChip(BatchPlacementCorner.bottomRight, getStr('corner_bottom_right')),
+                        _buildCornerChip(BatchPlacementCorner.bottomCenter, getStr('corner_bottom_center')),
+                        _buildCornerChip(BatchPlacementCorner.topLeft, getStr('corner_top_left')),
+                        _buildCornerChip(BatchPlacementCorner.topRight, getStr('corner_top_right')),
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+
+                    // 3. Page Selection Rules
+                    _buildSectionTitle(getStr('pages_to_sign')),
+                    const SizedBox(height: 6),
+                    _buildRuleOption(
+                      BatchPageRule.allPages,
+                      '${getStr('rule_all_pages')} (${widget.totalPages})',
+                    ),
+                    if (widget.totalPages > 1)
+                      _buildRuleOption(
+                        BatchPageRule.excludeFirst,
+                        '${getStr('rule_exclude_first')} (2-${widget.totalPages})',
                       ),
-                      child: const Text(
-                        'PRO',
-                        style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                    if (widget.totalPages > 1)
+                      _buildRuleOption(
+                        BatchPageRule.excludeLast,
+                        '${getStr('rule_exclude_last')} (1-${widget.totalPages - 1})',
                       ),
+                    _buildRuleOption(
+                      BatchPageRule.customRange,
+                      getStr('rule_custom_range'),
+                    ),
+
+                    if (_pageRule == BatchPageRule.customRange) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _buildNumberPicker(
+                              label: getStr('from_page'),
+                              value: _customStart,
+                              min: 1,
+                              max: _customEnd,
+                              onChanged: (v) => setState(() => _customStart = v),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: _buildNumberPicker(
+                              label: getStr('to_page'),
+                              value: _customEnd,
+                              min: _customStart,
+                              max: widget.totalPages,
+                              onChanged: (v) => setState(() => _customEnd = v),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 18),
+
+                    // 4. Size slider
+                    _buildSectionTitle('${getStr('signature_size')}: ${(_relativeWidth * 100).toInt()}%'),
+                    Slider(
+                      value: _relativeWidth,
+                      min: 0.08,
+                      max: 0.35,
+                      divisions: 27,
+                      label: '${(_relativeWidth * 100).toInt()}%',
+                      onChanged: (v) => setState(() => _relativeWidth = v),
                     ),
                   ],
                 ),
-                IconButton(
-                  onPressed: () => Navigator.pop(context),
-                  icon: Icon(Icons.close, color: theme.colorScheme.onSurface.withOpacity(0.7)),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-
-            Expanded(
-              child: _isLoading
-                  ? const Center(child: CircularProgressIndicator(color: Color(0xFF6366F1)))
-                  : _savedSignatures.isEmpty
-                      ? Center(
-                          child: Text(
-                            getStr('no_saved_signatures_prompt'),
-                            style: const TextStyle(color: Colors.grey),
-                          ),
-                        )
-                      : SingleChildScrollView(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              // 1. Signature Picker
-                              _buildSectionTitle(getStr('select_signature_or_initials')),
-                              const SizedBox(height: 8),
-                              SizedBox(
-                                height: 85,
-                                child: ListView.builder(
-                                  scrollDirection: Axis.horizontal,
-                                  itemCount: _savedSignatures.length,
-                                  itemBuilder: (context, index) {
-                                    final file = _savedSignatures[index];
-                                    final isSelected = _selectedFile?.path == file.path;
-                                    return GestureDetector(
-                                      onTap: () => _onSelectSignature(file),
-                                      child: Container(
-                                        width: 100,
-                                        margin: const EdgeInsets.only(left: 8),
-                                        decoration: BoxDecoration(
-                                          color: Colors.white,
-                                          borderRadius: BorderRadius.circular(14),
-                                          border: Border.all(
-                                            color: isSelected ? const Color(0xFF6366F1) : const Color(0xFFE2E8F0),
-                                            width: isSelected ? 2.5 : 1.2,
-                                          ),
-                                          boxShadow: [
-                                            BoxShadow(
-                                              color: isSelected
-                                                  ? const Color(0xFF6366F1).withOpacity(0.3)
-                                                  : Colors.black.withOpacity(0.04),
-                                              blurRadius: isSelected ? 8 : 4,
-                                            ),
-                                          ],
-                                        ),
-                                        padding: const EdgeInsets.all(8),
-                                        child: Image.file(file, fit: BoxFit.contain),
-                                      ),
-                                    );
-                                  },
-                                ),
-                              ),
-                              const SizedBox(height: 18),
-
-                              // 2. Corner Placement
-                              _buildSectionTitle(getStr('placement_position')),
-                              const SizedBox(height: 8),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: [
-                                  _buildCornerChip(BatchPlacementCorner.bottomLeft, getStr('corner_bottom_left')),
-                                  _buildCornerChip(BatchPlacementCorner.bottomRight, getStr('corner_bottom_right')),
-                                  _buildCornerChip(BatchPlacementCorner.bottomCenter, getStr('corner_bottom_center')),
-                                  _buildCornerChip(BatchPlacementCorner.topLeft, getStr('corner_top_left')),
-                                  _buildCornerChip(BatchPlacementCorner.topRight, getStr('corner_top_right')),
-                                ],
-                              ),
-                              const SizedBox(height: 18),
-
-                              // 3. Page Selection Rules
-                              _buildSectionTitle(getStr('pages_to_sign')),
-                              const SizedBox(height: 8),
-                              _buildRuleOption(
-                                BatchPageRule.allPages,
-                                '${getStr('rule_all_pages')} (${widget.totalPages})',
-                              ),
-                              if (widget.totalPages > 1)
-                                _buildRuleOption(
-                                  BatchPageRule.excludeFirst,
-                                  '${getStr('rule_exclude_first')} (2-${widget.totalPages})',
-                                ),
-                              if (widget.totalPages > 1)
-                                _buildRuleOption(
-                                  BatchPageRule.excludeLast,
-                                  '${getStr('rule_exclude_last')} (1-${widget.totalPages - 1})',
-                                ),
-                              _buildRuleOption(
-                                BatchPageRule.customRange,
-                                getStr('rule_custom_range'),
-                              ),
-
-                              if (_pageRule == BatchPageRule.customRange) ...[
-                                const SizedBox(height: 8),
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: _buildNumberPicker(
-                                        label: getStr('from_page'),
-                                        value: _customStart,
-                                        min: 1,
-                                        max: _customEnd,
-                                        onChanged: (v) => setState(() => _customStart = v),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: _buildNumberPicker(
-                                        label: getStr('to_page'),
-                                        value: _customEnd,
-                                        min: _customStart,
-                                        max: widget.totalPages,
-                                        onChanged: (v) => setState(() => _customEnd = v),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                              const SizedBox(height: 18),
-
-                              // 4. Size slider
-                              _buildSectionTitle('${getStr('signature_size')}: ${(_relativeWidth * 100).toInt()}%'),
-                              Slider(
-                                value: _relativeWidth,
-                                min: 0.08,
-                                max: 0.35,
-                                divisions: 27,
-                                activeColor: const Color(0xFF6366F1),
-                                inactiveColor: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-                                label: '${(_relativeWidth * 100).toInt()}%',
-                                onChanged: (v) => setState(() => _relativeWidth = v),
-                              ),
-                            ],
-                          ),
-                        ),
-            ),
-
-            const SizedBox(height: 12),
-            ElevatedButton.icon(
-              onPressed: _selectedBytes == null
-                  ? null
-                  : () {
-                      final config = BatchSignConfig(
-                        signatureBytes: _selectedBytes!,
-                        corner: _corner,
-                        pageRule: _pageRule,
-                        totalPages: widget.totalPages,
-                        customStartPage: _customStart,
-                        customEndPage: _customEnd,
-                        relativeWidth: _relativeWidth,
-                      );
-                      Navigator.pop(context, config);
-                    },
-              icon: const Icon(Icons.done_all),
-              label: Text(
-                getStr('apply_batch_sign'),
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-              ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF6366F1),
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                elevation: 3,
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 
   Widget _buildSectionTitle(String title) {
+    final c = AppColors.of(context);
     return Text(
       title,
       style: TextStyle(
-        color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
+        color: c.textSecondary,
         fontWeight: FontWeight.w700,
         fontSize: 13,
       ),
@@ -399,21 +336,17 @@ class _BatchSignDialogState extends State<BatchSignDialog> {
 
   Widget _buildCornerChip(BatchPlacementCorner corner, String label) {
     final isSelected = _corner == corner;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final c = AppColors.of(context);
 
     return ChoiceChip(
       label: Text(label),
       selected: isSelected,
-      selectedColor: const Color(0xFF6366F1),
-      backgroundColor: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
-      side: BorderSide(
-        color: isSelected
-            ? const Color(0xFF6366F1)
-            : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)),
-      ),
+      selectedColor: c.brandPrimary,
+      backgroundColor: c.surfaceSubtle,
+      side: BorderSide(color: isSelected ? c.brandPrimary : c.border),
       labelStyle: TextStyle(
-        color: isSelected ? Colors.white : (isDark ? Colors.white70 : const Color(0xFF334155)),
-        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+        color: isSelected ? c.onBrandPrimary : c.textPrimary,
+        fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
         fontSize: 12,
       ),
       onSelected: (_) => setState(() => _corner = corner),
@@ -422,32 +355,35 @@ class _BatchSignDialogState extends State<BatchSignDialog> {
 
   Widget _buildRuleOption(BatchPageRule rule, String label) {
     final isSelected = _pageRule == rule;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final c = AppColors.of(context);
 
     return InkWell(
       onTap: () => setState(() => _pageRule = rule),
-      borderRadius: BorderRadius.circular(12),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8.0, horizontal: 6.0),
-        child: Row(
-          children: [
-            Icon(
-              isSelected ? Icons.radio_button_checked : Icons.radio_button_off,
-              color: isSelected ? const Color(0xFF6366F1) : Colors.grey,
-              size: 20,
-            ),
-            const SizedBox(width: 10),
-            Text(
-              label,
-              style: TextStyle(
-                color: isSelected
-                    ? (isDark ? Colors.white : const Color(0xFF0F172A))
-                    : (isDark ? Colors.grey[400] : const Color(0xFF64748B)),
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                fontSize: 14,
+      borderRadius: BorderRadius.circular(AppRadius.chip),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+          child: Row(
+            children: [
+              Icon(
+                isSelected ? Icons.radio_button_checked : Icons.radio_button_off,
+                color: isSelected ? c.brandPrimary : c.textSecondary,
+                size: 20,
               ),
-            ),
-          ],
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    color: isSelected ? c.textPrimary : c.textSecondary,
+                    fontWeight: isSelected ? FontWeight.w700 : FontWeight.w400,
+                    fontSize: 14,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -460,44 +396,45 @@ class _BatchSignDialogState extends State<BatchSignDialog> {
     required int max,
     required ValueChanged<int> onChanged,
   }) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final c = AppColors.of(context);
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-        ),
+        color: c.surfaceSubtle,
+        borderRadius: BorderRadius.circular(AppRadius.control),
+        border: Border.all(color: c.border),
       ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label, style: TextStyle(color: isDark ? Colors.grey : const Color(0xFF64748B), fontSize: 12)),
+          Flexible(
+            child: Text(
+              label,
+              style: TextStyle(color: c.textSecondary, fontSize: 12),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
           Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
               IconButton(
-                icon: Icon(Icons.remove, color: isDark ? Colors.white : const Color(0xFF0F172A), size: 16),
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(),
+                icon: Icon(Icons.remove, color: c.textPrimary, size: 18),
+                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
                 onPressed: value > min ? () => onChanged(value - 1) : null,
               ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8.0),
-                child: Text(
-                  '$value',
-                  style: TextStyle(
-                    color: isDark ? Colors.white : const Color(0xFF0F172A),
-                    fontWeight: FontWeight.bold,
-                    fontSize: 14,
-                  ),
+              Text(
+                '$value',
+                style: TextStyle(
+                  color: c.textPrimary,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
               IconButton(
-                icon: Icon(Icons.add, color: isDark ? Colors.white : const Color(0xFF0F172A), size: 16),
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(),
+                icon: Icon(Icons.add, color: c.textPrimary, size: 18),
+                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
                 onPressed: value < max ? () => onChanged(value + 1) : null,
               ),
             ],

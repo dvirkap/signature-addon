@@ -5,11 +5,13 @@ import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
-import 'main.dart'; // For getStr, appLanguage, formatFileSize
-import 'pdf_tools_service.dart';
+import 'app_theme.dart';
 import 'document_scan_editor.dart';
+import 'iap_service.dart';
+import 'main.dart'; // getStr, appLanguage, isRtl, formatFileSize
 import 'office_conversion_service.dart';
+import 'pdf_tools_service.dart';
+import 'ui_components.dart';
 
 // ==========================================
 // 1. PDF COMPRESSOR SCREEN
@@ -34,8 +36,7 @@ class _PdfCompressorScreenState extends State<PdfCompressorScreen> {
   Uint8List? _compressedBytes;
   bool _isCompressing = false;
 
-  double _qualityFactor = 0.6; // Medium/Balanced default
-  String _selectedPreset = 'balanced'; // 'high', 'balanced', 'max', 'target_2mb', 'target_5mb'
+  String _selectedPreset = 'balanced';
 
   @override
   void initState() {
@@ -67,7 +68,7 @@ class _PdfCompressorScreenState extends State<PdfCompressorScreen> {
     setState(() => _isCompressing = true);
 
     try {
-      double factor = _qualityFactor;
+      double factor = 0.60;
       if (_selectedPreset == 'high') factor = 0.85;
       if (_selectedPreset == 'balanced') factor = 0.60;
       if (_selectedPreset == 'max') factor = 0.25;
@@ -75,14 +76,14 @@ class _PdfCompressorScreenState extends State<PdfCompressorScreen> {
       if (_selectedPreset == 'target_5mb') factor = 0.55;
 
       final res = await PdfToolsService.compressPdf(_sourceBytes!, qualityFactor: factor);
-      setState(() {
-        _compressedBytes = res;
-      });
+      if (mounted) setState(() => _compressedBytes = res);
     } catch (e) {
-      debugPrint('Compression error: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${getStr('error')}: $e'), backgroundColor: Colors.red),
+          SnackBar(
+            content: Text(friendlyErrorMessage(e, fallbackMessage: getStr('generic_error'))),
+            backgroundColor: AppColors.of(context).danger,
+          ),
         );
       }
     } finally {
@@ -98,239 +99,193 @@ class _PdfCompressorScreenState extends State<PdfCompressorScreen> {
     await Share.shareXFiles([XFile(file.path)], text: getStr('share_compressed_pdf'));
   }
 
+  int _savingsPercent() {
+    if (_sourceBytes == null || _compressedBytes == null || _sourceBytes!.isEmpty) return 0;
+    final saved = _sourceBytes!.length - _compressedBytes!.length;
+    if (saved <= 0) return 0;
+    return ((saved / _sourceBytes!.length) * 100).round();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final isRtl = appLanguage.value == 'he';
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final theme = Theme.of(context);
+    final isRtlLang = isRtl(appLanguage.value);
+    final c = AppColors.of(context);
+    final savings = _savingsPercent();
 
     return Directionality(
-      textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
+      textDirection: isRtlLang ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
         appBar: AppBar(
           title: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(getStr('pdf_compressor_title'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+              Flexible(
+                child: Text(
+                  getStr('pdf_compressor_title'),
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
               const SizedBox(width: 8),
-              _buildProBadge(),
+              ProBadge(isPro: IapService.instance.isPro.value, compact: true),
             ],
           ),
         ),
         body: SingleChildScrollView(
-          padding: const EdgeInsets.all(20.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // 1. File Selector Card
-              if (_sourceBytes == null)
-                InkWell(
-                  onTap: _pickFile,
-                  borderRadius: BorderRadius.circular(18),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 20),
-                    decoration: BoxDecoration(
-                      color: isDark ? const Color(0xFF1E293B) : Colors.white,
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(
-                        color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-                        width: 1.5,
+          padding: const EdgeInsets.all(20),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 680),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_sourceBytes == null)
+                    AppEmptyState(
+                      icon: Icons.upload_file_rounded,
+                      title: getStr('pick_pdf_to_compress'),
+                      subtitle: getStr('supports_all_pdf'),
+                      primaryActionLabel: getStr('pick_pdf'),
+                      primaryActionIcon: Icons.picture_as_pdf_rounded,
+                      onPrimaryAction: _pickFile,
+                    )
+                  else
+                    AppDocumentCard(
+                      leading: Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: c.dangerSubtle,
+                          borderRadius: BorderRadius.circular(AppRadius.control),
+                        ),
+                        child: Icon(Icons.picture_as_pdf_rounded, color: c.danger, size: 24),
                       ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(isDark ? 0.2 : 0.04),
-                          blurRadius: 10,
-                          offset: const Offset(0, 3),
-                        ),
-                      ],
-                    ),
-                    child: Column(
-                      children: [
-                        const Icon(Icons.upload_file_rounded, color: Color(0xFF6366F1), size: 48),
-                        const SizedBox(height: 12),
-                        Text(
-                          getStr('pick_pdf_to_compress'),
-                          style: TextStyle(
-                            color: theme.colorScheme.onSurface,
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          getStr('supports_all_pdf'),
-                          style: TextStyle(color: isDark ? Colors.grey : const Color(0xFF64748B), fontSize: 12),
-                        ),
-                      ],
-                    ),
-                  ),
-                )
-              else
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF1E293B) : Colors.white,
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(
-                      color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-                      width: 1.2,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withOpacity(isDark ? 0.2 : 0.04),
-                        blurRadius: 10,
-                        offset: const Offset(0, 3),
-                      ),
-                    ],
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.picture_as_pdf_rounded, color: Color(0xFFEF4444), size: 36),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              _fileName,
-                              style: TextStyle(color: theme.colorScheme.onSurface, fontWeight: FontWeight.bold, fontSize: 14),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              '${getStr('original_size')}: ${formatFileSize(_sourceBytes!.length)}',
-                              style: TextStyle(color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B), fontSize: 12),
-                            ),
-                          ],
-                        ),
-                      ),
-                      IconButton(
+                      title: _fileName,
+                      subtitle: '${getStr('original_size')}: ${formatFileSize(_sourceBytes!.length)}',
+                      trailing: IconButton(
                         onPressed: _pickFile,
-                        icon: const Icon(Icons.refresh, color: Color(0xFF6366F1)),
+                        icon: Icon(Icons.refresh_rounded, color: c.brandPrimary),
+                        constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
                         tooltip: getStr('change_file'),
                       ),
-                    ],
-                  ),
-                ),
-              const SizedBox(height: 24),
-
-              if (_sourceBytes != null) ...[
-                // Compression Presets
-                Text(
-                  getStr('compression_level'),
-                  style: TextStyle(
-                    color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                _buildPresetTile('balanced', getStr('preset_balanced'), getStr('preset_balanced_desc'), Icons.balance),
-                const SizedBox(height: 8),
-                _buildPresetTile('high', getStr('preset_high_quality'), getStr('preset_high_quality_desc'), Icons.high_quality),
-                const SizedBox(height: 8),
-                _buildPresetTile('max', getStr('preset_max_compress'), getStr('preset_max_compress_desc'), Icons.compress),
-                const SizedBox(height: 8),
-                _buildPresetTile('target_2mb', getStr('preset_target_2mb'), getStr('preset_target_2mb_desc'), Icons.gavel),
-                const SizedBox(height: 8),
-                _buildPresetTile('target_5mb', getStr('preset_target_5mb'), getStr('preset_target_5mb_desc'), Icons.email_outlined),
-                const SizedBox(height: 24),
-
-                // Compress Button
-                ElevatedButton.icon(
-                  onPressed: _isCompressing ? null : _compress,
-                  icon: _isCompressing
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                        )
-                      : const Icon(Icons.bolt),
-                  label: Text(
-                    _isCompressing ? getStr('compressing_document') : getStr('start_compression'),
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                  ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF6366F1),
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                    elevation: 3,
-                  ),
-                ),
-              ],
-
-              // Compression Result Card
-              if (_compressedBytes != null && _sourceBytes != null) ...[
-                const SizedBox(height: 24),
-                Container(
-                  padding: const EdgeInsets.all(20),
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: [Color(0xFF047857), Color(0xFF059669)],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
                     ),
-                    borderRadius: BorderRadius.circular(20),
-                    boxShadow: [
-                      BoxShadow(color: const Color(0xFF10B981).withOpacity(0.35), blurRadius: 12, offset: const Offset(0, 4)),
-                    ],
-                  ),
-                  child: Column(
-                    children: [
-                      const Icon(Icons.check_circle_outline, color: Colors.white, size: 44),
-                      const SizedBox(height: 8),
-                      Text(
-                        getStr('compression_complete'),
-                        style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                  const SizedBox(height: 24),
+
+                  if (_sourceBytes != null) ...[
+                    Text(
+                      getStr('compression_level'),
+                      style: TextStyle(color: c.textSecondary, fontWeight: FontWeight.w700, fontSize: 13),
+                    ),
+                    const SizedBox(height: 10),
+                    _buildPresetTile('balanced', getStr('preset_balanced'), getStr('preset_balanced_desc'), Icons.balance_rounded),
+                    const SizedBox(height: 8),
+                    _buildPresetTile('high', getStr('preset_high_quality'), getStr('preset_high_quality_desc'), Icons.high_quality_outlined),
+                    const SizedBox(height: 8),
+                    _buildPresetTile('max', getStr('preset_max_compress'), getStr('preset_max_compress_desc'), Icons.compress_rounded),
+                    const SizedBox(height: 8),
+                    _buildPresetTile('target_2mb', getStr('preset_target_2mb'), getStr('preset_target_2mb_desc'), Icons.gavel_rounded),
+                    const SizedBox(height: 8),
+                    _buildPresetTile('target_5mb', getStr('preset_target_5mb'), getStr('preset_target_5mb_desc'), Icons.email_outlined),
+                    const SizedBox(height: 24),
+                    ElevatedButton.icon(
+                      onPressed: _isCompressing ? null : _compress,
+                      icon: _isCompressing
+                          ? SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(color: c.onBrandPrimary, strokeWidth: 2),
+                            )
+                          : const Icon(Icons.bolt_rounded),
+                      label: Text(_isCompressing ? getStr('compressing_document') : getStr('start_compression')),
+                      style: ElevatedButton.styleFrom(minimumSize: const Size(double.infinity, 52)),
+                    ),
+                  ],
+
+                  if (_compressedBytes != null && _sourceBytes != null) ...[
+                    const SizedBox(height: 24),
+                    Container(
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        color: c.successSubtle,
+                        borderRadius: BorderRadius.circular(AppRadius.card),
+                        border: Border.all(color: c.success.withValues(alpha: 0.4), width: 1.2),
                       ),
-                      const SizedBox(height: 12),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      child: Column(
                         children: [
-                          _buildStatColumn(getStr('before'), formatFileSize(_sourceBytes!.length)),
-                          const Icon(Icons.arrow_forward, color: Colors.white70),
-                          _buildStatColumn(getStr('after'), formatFileSize(_compressedBytes!.length)),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(Icons.check_circle_rounded, color: c.success, size: 28),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  getStr('compression_complete'),
+                                  style: TextStyle(color: c.textPrimary, fontSize: 17, fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                              if (savings > 0) ...[
+                                const SizedBox(width: 8),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: c.success,
+                                    borderRadius: BorderRadius.circular(AppRadius.chip),
+                                  ),
+                                  child: Text(
+                                    '-$savings%',
+                                    style: TextStyle(
+                                      color: Theme.of(context).brightness == Brightness.dark
+                                          ? const Color(0xFF0B1120)
+                                          : Colors.white,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      fontFeatures: const [FontFeature.tabularFigures()],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 16),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              _buildStatColumn(getStr('before'), formatFileSize(_sourceBytes!.length), c),
+                              Icon(Icons.arrow_forward_rounded, color: c.textSecondary),
+                              _buildStatColumn(getStr('after'), formatFileSize(_compressedBytes!.length), c),
+                            ],
+                          ),
+                          const SizedBox(height: 18),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: () => Navigator.pop(context, _compressedBytes),
+                                  icon: const Icon(Icons.edit_document, size: 18),
+                                  label: Text(getStr('open_in_editor')),
+                                  style: OutlinedButton.styleFrom(
+                                    backgroundColor: c.surface,
+                                    foregroundColor: c.brandPrimary,
+                                    side: BorderSide(color: c.brandPrimary.withValues(alpha: 0.4)),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: ElevatedButton.icon(
+                                  onPressed: _shareCompressed,
+                                  icon: const Icon(Icons.share_rounded, size: 18),
+                                  label: Text(getStr('share')),
+                                ),
+                              ),
+                            ],
+                          ),
                         ],
                       ),
-                      const SizedBox(height: 18),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: () => Navigator.pop(context, _compressedBytes),
-                              icon: const Icon(Icons.edit_document, color: Colors.white),
-                              label: Text(getStr('open_in_editor'), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                              style: OutlinedButton.styleFrom(
-                                side: const BorderSide(color: Colors.white, width: 1.5),
-                                padding: const EdgeInsets.symmetric(vertical: 14),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: ElevatedButton.icon(
-                              onPressed: _shareCompressed,
-                              icon: const Icon(Icons.share),
-                              label: Text(getStr('share'), style: const TextStyle(fontWeight: FontWeight.bold)),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: Colors.white,
-                                foregroundColor: const Color(0xFF047857),
-                                padding: const EdgeInsets.symmetric(vertical: 14),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                                elevation: 2,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -339,84 +294,74 @@ class _PdfCompressorScreenState extends State<PdfCompressorScreen> {
 
   Widget _buildPresetTile(String id, String title, String subtitle, IconData icon) {
     final isSelected = _selectedPreset == id;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final c = AppColors.of(context);
 
-    return InkWell(
-      onTap: () => setState(() => _selectedPreset = id),
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(
-          color: isSelected
-              ? (isDark ? const Color(0xFF334155) : const Color(0xFFEEF2FF))
-              : (isDark ? const Color(0xFF1E293B) : Colors.white),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: isSelected ? const Color(0xFF6366F1) : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)),
-            width: isSelected ? 1.5 : 1,
-          ),
-          boxShadow: isSelected
-              ? [
-                  BoxShadow(color: const Color(0xFF6366F1).withOpacity(0.15), blurRadius: 6),
-                ]
-              : [],
-        ),
-        child: Row(
-          children: [
-            Icon(icon, color: isSelected ? const Color(0xFF6366F1) : (isDark ? Colors.grey : const Color(0xFF64748B)), size: 22),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      color: isSelected
-                          ? const Color(0xFF6366F1)
-                          : (isDark ? Colors.white : const Color(0xFF0F172A)),
-                      fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                      fontSize: 14,
-                    ),
-                  ),
-                  Text(
-                    subtitle,
-                    style: TextStyle(
-                      color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
-                      fontSize: 11,
-                    ),
-                  ),
-                ],
-              ),
+    return Material(
+      color: isSelected ? c.brandPrimarySubtle : c.surface,
+      borderRadius: BorderRadius.circular(AppRadius.control),
+      child: InkWell(
+        onTap: () => setState(() => _selectedPreset = id),
+        borderRadius: BorderRadius.circular(AppRadius.control),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 56),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(AppRadius.control),
+            border: Border.all(
+              color: isSelected ? c.brandPrimary : c.border,
+              width: isSelected ? 1.5 : 1,
             ),
-            if (isSelected) const Icon(Icons.radio_button_checked, color: Color(0xFF6366F1), size: 18),
-          ],
+          ),
+          child: Row(
+            children: [
+              Icon(icon, color: isSelected ? c.brandPrimary : c.textSecondary, size: 22),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        color: isSelected ? c.brandPrimary : c.textPrimary,
+                        fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
+                        fontSize: 14,
+                      ),
+                    ),
+                    Text(
+                      subtitle,
+                      style: TextStyle(color: c.textSecondary, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                isSelected ? Icons.radio_button_checked : Icons.radio_button_off,
+                color: isSelected ? c.brandPrimary : c.border,
+                size: 20,
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildStatColumn(String label, String value) {
+  Widget _buildStatColumn(String label, String value, AppColors c) {
     return Column(
       children: [
-        Text(label, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+        Text(label, style: TextStyle(color: c.textSecondary, fontSize: 12)),
         const SizedBox(height: 2),
         Text(
           value,
-          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+          style: TextStyle(
+            color: c.textPrimary,
+            fontWeight: FontWeight.w700,
+            fontSize: 16,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
         ),
       ],
-    );
-  }
-
-  Widget _buildProBadge() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)]),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: const Text('PRO', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
     );
   }
 }
@@ -443,9 +388,7 @@ class _PdfMergeScreenState extends State<PdfMergeScreen> {
     );
 
     if (result != null) {
-      setState(() {
-        _selectedFiles.addAll(result.files);
-      });
+      setState(() => _selectedFiles.addAll(result.files));
     }
   }
 
@@ -463,14 +406,14 @@ class _PdfMergeScreenState extends State<PdfMergeScreen> {
       }
 
       final mergedBytes = await PdfToolsService.mergePdfs(pdfList);
-      if (mounted) {
-        Navigator.pop(context, mergedBytes);
-      }
+      if (mounted) Navigator.pop(context, mergedBytes);
     } catch (e) {
-      debugPrint('Merge error: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${getStr('error')}: $e'), backgroundColor: Colors.red),
+          SnackBar(
+            content: Text(friendlyErrorMessage(e, fallbackMessage: getStr('generic_error'))),
+            backgroundColor: AppColors.of(context).danger,
+          ),
         );
       }
     } finally {
@@ -480,155 +423,132 @@ class _PdfMergeScreenState extends State<PdfMergeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isRtl = appLanguage.value == 'he';
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final theme = Theme.of(context);
+    final isRtlLang = isRtl(appLanguage.value);
+    final c = AppColors.of(context);
 
     return Directionality(
-      textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
+      textDirection: isRtlLang ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
         appBar: AppBar(
           title: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(getStr('merge_pdfs_title'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+              Flexible(
+                child: Text(
+                  getStr('merge_pdfs_title'),
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
               const SizedBox(width: 8),
-              _buildProBadge(),
+              ProBadge(isPro: IapService.instance.isPro.value, compact: true),
             ],
           ),
         ),
-        body: Padding(
-          padding: const EdgeInsets.all(20.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              OutlinedButton.icon(
-                onPressed: _pickPdfs,
-                icon: const Icon(Icons.add_rounded),
-                label: Text(getStr('add_pdf_files'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: const Color(0xFF6366F1),
-                  side: const BorderSide(color: Color(0xFF6366F1), width: 1.5),
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                ),
-              ),
-              const SizedBox(height: 12),
-              if (_selectedFiles.isNotEmpty)
-                Text(
-                  getStr('drag_to_reorder_hint'),
-                  style: TextStyle(color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B), fontSize: 12),
-                  textAlign: TextAlign.center,
-                ),
-              const SizedBox(height: 12),
-              Expanded(
-                child: _selectedFiles.isEmpty
-                    ? Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(Icons.call_merge_rounded, size: 54, color: isDark ? Colors.grey[700] : Colors.grey[300]),
-                            const SizedBox(height: 12),
-                            Text(
-                              getStr('select_at_least_2_pdfs'),
-                              style: TextStyle(color: isDark ? Colors.grey : const Color(0xFF64748B), fontSize: 14),
-                            ),
-                          ],
-                        ),
-                      )
-                    : ReorderableListView.builder(
-                        itemCount: _selectedFiles.length,
-                        onReorder: (oldIndex, newIndex) {
-                          setState(() {
-                            if (oldIndex < newIndex) newIndex -= 1;
-                            final item = _selectedFiles.removeAt(oldIndex);
-                            _selectedFiles.insert(newIndex, item);
-                          });
-                        },
-                        itemBuilder: (context, index) {
-                          final file = _selectedFiles[index];
-                          return Container(
-                            key: ValueKey('${file.path}_$index'),
-                            margin: const EdgeInsets.only(bottom: 10),
-                            decoration: BoxDecoration(
-                              color: isDark ? const Color(0xFF1E293B) : Colors.white,
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(
-                                color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-                                width: 1.2,
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withOpacity(isDark ? 0.2 : 0.04),
-                                  blurRadius: 8,
-                                  offset: const Offset(0, 2),
-                                ),
-                              ],
-                            ),
-                            child: ListTile(
-                              leading: const Icon(Icons.picture_as_pdf_rounded, color: Color(0xFFEF4444)),
-                              title: Text(
-                                file.name,
-                                style: TextStyle(color: theme.colorScheme.onSurface, fontSize: 14, fontWeight: FontWeight.w600),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              subtitle: Text(
-                                formatFileSize(file.size),
-                                style: TextStyle(color: isDark ? Colors.grey : const Color(0xFF64748B), fontSize: 11),
-                              ),
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  IconButton(
-                                    icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
-                                    onPressed: () => setState(() => _selectedFiles.removeAt(index)),
-                                  ),
-                                  const Icon(Icons.drag_handle, color: Colors.grey),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 680),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: _pickPdfs,
+                      icon: const Icon(Icons.add_rounded),
+                      label: Text(getStr('add_pdf_files')),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: c.brandPrimary,
+                        side: BorderSide(color: c.brandPrimary, width: 1.2),
+                        minimumSize: const Size(double.infinity, 50),
                       ),
-              ),
-              const SizedBox(height: 12),
-              ElevatedButton.icon(
-                onPressed: _selectedFiles.length < 2 || _isMerging ? null : _mergeAndOpen,
-                icon: _isMerging
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                      )
-                    : const Icon(Icons.call_merge),
-                label: Text(
-                  _isMerging ? getStr('merging_documents') : '${getStr('merge_and_open')} (${_selectedFiles.length})',
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 10),
+                    if (_selectedFiles.isNotEmpty)
+                      Text(
+                        getStr('drag_to_reorder_hint'),
+                        style: TextStyle(color: c.textSecondary, fontSize: 12),
+                        textAlign: TextAlign.center,
+                      ),
+                    const SizedBox(height: 12),
+                    Expanded(
+                      child: _selectedFiles.isEmpty
+                          ? Center(
+                              child: AppEmptyState(
+                                icon: Icons.call_merge_rounded,
+                                title: getStr('select_at_least_2_pdfs'),
+                                primaryActionLabel: getStr('add_pdf_files'),
+                                primaryActionIcon: Icons.add_rounded,
+                                onPrimaryAction: _pickPdfs,
+                              ),
+                            )
+                          : ReorderableListView.builder(
+                              itemCount: _selectedFiles.length,
+                              onReorder: (oldIndex, newIndex) {
+                                setState(() {
+                                  if (oldIndex < newIndex) newIndex -= 1;
+                                  final item = _selectedFiles.removeAt(oldIndex);
+                                  _selectedFiles.insert(newIndex, item);
+                                });
+                              },
+                              itemBuilder: (context, index) {
+                                final file = _selectedFiles[index];
+                                return Padding(
+                                  key: ValueKey('${file.path}_$index'),
+                                  padding: const EdgeInsets.only(bottom: 10),
+                                  child: AppDocumentCard(
+                                    leading: Icon(Icons.picture_as_pdf_rounded, color: c.danger, size: 26),
+                                    title: file.name,
+                                    subtitle: formatFileSize(file.size),
+                                    trailing: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        IconButton(
+                                          icon: Icon(Icons.delete_outline, color: c.danger, size: 20),
+                                          constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                                          onPressed: () => setState(() => _selectedFiles.removeAt(index)),
+                                        ),
+                                        Icon(Icons.drag_handle_rounded, color: c.textSecondary),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                    const SizedBox(height: 12),
+                    ElevatedButton.icon(
+                      onPressed: _selectedFiles.length < 2 || _isMerging ? null : _mergeAndOpen,
+                      icon: _isMerging
+                          ? SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(color: c.onBrandPrimary, strokeWidth: 2),
+                            )
+                          : const Icon(Icons.call_merge_rounded),
+                      label: Text(
+                        _isMerging
+                            ? getStr('merging_documents')
+                            : '${getStr('merge_and_open')} (${_selectedFiles.length})',
+                      ),
+                      style: ElevatedButton.styleFrom(minimumSize: const Size(double.infinity, 52)),
+                    ),
+                    if (_selectedFiles.length == 1) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        getStr('add_one_more_pdf_hint'),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: c.textSecondary, fontSize: 12),
+                      ),
+                    ],
+                  ],
                 ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF6366F1),
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                  elevation: 3,
-                ),
               ),
-            ],
+            ),
           ),
         ),
       ),
-    );
-  }
-
-  Widget _buildProBadge() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)]),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: const Text('PRO', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
     );
   }
 }
@@ -666,7 +586,7 @@ class _WatermarkEditorDialogState extends State<WatermarkEditorDialog> {
   final TextEditingController _textController = TextEditingController(text: 'סודי');
   double _opacity = 0.22;
   double _fontSize = 45;
-  double _rotationAngle = -45;
+  final double _rotationAngle = -45;
   bool _isApplying = false;
 
   final List<String> _presetsHe = ['סודי', 'טיוטה', 'העתק נאמן למקור', 'לשימוש פנימי בלבד', 'בוטל'];
@@ -698,14 +618,14 @@ class _WatermarkEditorDialogState extends State<WatermarkEditorDialog> {
         rotationAngle: _rotationAngle,
       );
       final resultBytes = await PdfToolsService.applyWatermark(widget.pdfBytes, config);
-      if (mounted) {
-        Navigator.pop(context, resultBytes);
-      }
+      if (mounted) Navigator.pop(context, resultBytes);
     } catch (e) {
-      debugPrint('Watermark error: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${getStr('error')}: $e'), backgroundColor: Colors.red),
+          SnackBar(
+            content: Text(friendlyErrorMessage(e, fallbackMessage: getStr('generic_error'))),
+            backgroundColor: AppColors.of(context).danger,
+          ),
         );
       }
     } finally {
@@ -715,173 +635,102 @@ class _WatermarkEditorDialogState extends State<WatermarkEditorDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final isRtl = appLanguage.value == 'he';
-    final presets = isRtl ? _presetsHe : _presetsEn;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final theme = Theme.of(context);
+    final isRtlLang = isRtl(appLanguage.value);
+    final isHe = appLanguage.value == 'he';
+    final presets = isHe ? _presetsHe : _presetsEn;
+    final c = AppColors.of(context);
 
-    return Directionality(
-      textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
-      child: Container(
-        height: MediaQuery.of(context).size.height * 0.75,
-        decoration: BoxDecoration(
-          color: theme.colorScheme.surface,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.15),
-              blurRadius: 20,
-              offset: const Offset(0, -4),
+    return AppBottomSheetShell(
+      textDirection: isRtlLang ? TextDirection.rtl : TextDirection.ltr,
+      title: getStr('add_watermark_title'),
+      titleLeading: Icon(Icons.water_drop_outlined, color: c.brandPrimary, size: 22),
+      titleTrailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ProBadge(isPro: IapService.instance.isPro.value, compact: true),
+          IconButton(
+            onPressed: () => Navigator.pop(context),
+            icon: Icon(Icons.close_rounded, color: c.textSecondary),
+          ),
+        ],
+      ),
+      isScrollable: true,
+      maxHeightFraction: 0.78,
+      footer: ElevatedButton.icon(
+        onPressed: _isApplying ? null : _applyWatermark,
+        icon: _isApplying
+            ? SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(color: c.onBrandPrimary, strokeWidth: 2),
+              )
+            : const Icon(Icons.check_rounded),
+        label: Text(_isApplying ? getStr('applying_watermark') : getStr('apply_watermark_to_all_pages')),
+        style: ElevatedButton.styleFrom(minimumSize: const Size(double.infinity, 50)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _textController,
+            style: TextStyle(color: c.textPrimary),
+            decoration: InputDecoration(labelText: getStr('watermark_text_label')),
+          ),
+          const SizedBox(height: 10),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: presets.map((p) {
+                return Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 8),
+                  child: ActionChip(
+                    label: Text(
+                      p,
+                      style: TextStyle(color: c.textPrimary, fontWeight: FontWeight.w600, fontSize: 12),
+                    ),
+                    backgroundColor: c.surfaceSubtle,
+                    side: BorderSide(color: c.border),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.chip)),
+                    onPressed: () => setState(() => _textController.text = p),
+                  ),
+                );
+              }).toList(),
             ),
-          ],
-        ),
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(
-              child: Container(
-                width: 44,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: isDark ? Colors.grey[700] : Colors.grey[300],
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
+          ),
+          const SizedBox(height: 20),
+          Text(
+            '${getStr('opacity')}: ${(_opacity * 100).toInt()}%',
+            style: TextStyle(
+              color: c.textSecondary,
+              fontWeight: FontWeight.w700,
+              fontSize: 13,
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  children: [
-                    const Icon(Icons.water_drop, color: Color(0xFF6366F1), size: 22),
-                    const SizedBox(width: 8),
-                    Text(
-                      getStr('add_watermark_title'),
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: theme.colorScheme.onSurface),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)]),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: const Text('PRO', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
-                    ),
-                  ],
-                ),
-                IconButton(
-                  onPressed: () => Navigator.pop(context),
-                  icon: Icon(Icons.close, color: theme.colorScheme.onSurface.withOpacity(0.7)),
-                ),
-              ],
+          ),
+          Slider(
+            value: _opacity,
+            min: 0.05,
+            max: 0.60,
+            onChanged: (v) => setState(() => _opacity = v),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '${getStr('font_size')}: ${_fontSize.toInt()}',
+            style: TextStyle(
+              color: c.textSecondary,
+              fontWeight: FontWeight.w700,
+              fontSize: 13,
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
-            const SizedBox(height: 12),
-            Expanded(
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    TextField(
-                      controller: _textController,
-                      style: TextStyle(color: theme.colorScheme.onSurface),
-                      decoration: InputDecoration(
-                        labelText: getStr('watermark_text_label'),
-                        labelStyle: TextStyle(color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B)),
-                        filled: true,
-                        fillColor: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: BorderSide(color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: BorderSide(color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: presets.map((p) {
-                          return Padding(
-                            padding: const EdgeInsets.only(left: 8.0),
-                            child: ActionChip(
-                              label: Text(
-                                p,
-                                style: TextStyle(
-                                  color: isDark ? Colors.white : const Color(0xFF334155),
-                                  fontWeight: FontWeight.w600,
-                                  fontSize: 12,
-                                ),
-                              ),
-                              backgroundColor: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
-                              side: BorderSide(
-                                color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-                              ),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                              onPressed: () => setState(() => _textController.text = p),
-                            ),
-                          );
-                        }).toList(),
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-                    Text(
-                      '${getStr('opacity')}: ${(_opacity * 100).toInt()}%',
-                      style: TextStyle(color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569), fontWeight: FontWeight.w700, fontSize: 13),
-                    ),
-                    Slider(
-                      value: _opacity,
-                      min: 0.05,
-                      max: 0.60,
-                      activeColor: const Color(0xFF6366F1),
-                      inactiveColor: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-                      onChanged: (v) => setState(() => _opacity = v),
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      '${getStr('font_size')}: ${_fontSize.toInt()}',
-                      style: TextStyle(color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569), fontWeight: FontWeight.w700, fontSize: 13),
-                    ),
-                    Slider(
-                      value: _fontSize,
-                      min: 20,
-                      max: 80,
-                      activeColor: const Color(0xFF6366F1),
-                      inactiveColor: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-                      onChanged: (v) => setState(() => _fontSize = v),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            ElevatedButton.icon(
-              onPressed: _isApplying ? null : _applyWatermark,
-              icon: _isApplying
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                    )
-                  : const Icon(Icons.check),
-              label: Text(
-                _isApplying ? getStr('applying_watermark') : getStr('apply_watermark_to_all_pages'),
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-              ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF6366F1),
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                elevation: 3,
-              ),
-            ),
-          ],
-        ),
+          ),
+          Slider(
+            value: _fontSize,
+            min: 20,
+            max: 80,
+            onChanged: (v) => setState(() => _fontSize = v),
+          ),
+        ],
       ),
     );
   }
@@ -927,9 +776,7 @@ class _ImagesToPdfScreenState extends State<ImagesToPdfScreen> {
         newBytes = result;
       }
       if (newBytes != null) {
-        setState(() {
-          _images[index] = newBytes!;
-        });
+        setState(() => _images[index] = newBytes!);
       }
     }
   }
@@ -940,14 +787,14 @@ class _ImagesToPdfScreenState extends State<ImagesToPdfScreen> {
 
     try {
       final pdfBytes = await PdfToolsService.imagesToPdf(_images);
-      if (mounted) {
-        Navigator.pop(context, pdfBytes);
-      }
+      if (mounted) Navigator.pop(context, pdfBytes);
     } catch (e) {
-      debugPrint('Images to PDF error: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${getStr('error')}: $e'), backgroundColor: Colors.red),
+          SnackBar(
+            content: Text(friendlyErrorMessage(e, fallbackMessage: getStr('generic_error'))),
+            backgroundColor: AppColors.of(context).danger,
+          ),
         );
       }
     } finally {
@@ -957,185 +804,178 @@ class _ImagesToPdfScreenState extends State<ImagesToPdfScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isRtl = appLanguage.value == 'he';
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isRtlLang = isRtl(appLanguage.value);
+    final c = AppColors.of(context);
 
     return Directionality(
-      textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
+      textDirection: isRtlLang ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
         appBar: AppBar(
           title: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(getStr('images_to_pdf_title'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+              Flexible(
+                child: Text(
+                  getStr('images_to_pdf_title'),
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
               const SizedBox(width: 8),
-              _buildProBadge(),
+              ProBadge(isPro: IapService.instance.isPro.value, compact: true),
             ],
           ),
         ),
-        body: Padding(
-          padding: const EdgeInsets.all(20.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              OutlinedButton.icon(
-                onPressed: _pickImages,
-                icon: const Icon(Icons.add_photo_alternate_rounded),
-                label: Text(getStr('pick_images_from_gallery'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: const Color(0xFF6366F1),
-                  side: const BorderSide(color: Color(0xFF6366F1), width: 1.5),
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                ),
-              ),
-              const SizedBox(height: 12),
-              if (_images.isNotEmpty)
-                Text(
-                  getStr('tap_image_to_crop_deskew'),
-                  style: TextStyle(color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B), fontSize: 12),
-                  textAlign: TextAlign.center,
-                ),
-              const SizedBox(height: 12),
-              Expanded(
-                child: _images.isEmpty
-                    ? Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(Icons.photo_library_outlined, size: 54, color: isDark ? Colors.grey[700] : Colors.grey[300]),
-                            const SizedBox(height: 12),
-                            Text(
-                              getStr('no_images_selected'),
-                              style: TextStyle(color: isDark ? Colors.grey : const Color(0xFF64748B), fontSize: 14),
-                            ),
-                          ],
-                        ),
-                      )
-                    : GridView.builder(
-                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 2,
-                          crossAxisSpacing: 12,
-                          mainAxisSpacing: 12,
-                          childAspectRatio: 0.75,
-                        ),
-                        itemCount: _images.length,
-                        itemBuilder: (context, index) {
-                          return Stack(
-                            children: [
-                              Positioned.fill(
-                                child: InkWell(
-                                  onTap: () => _editCropDeskew(index),
-                                  borderRadius: BorderRadius.circular(16),
-                                  child: Container(
-                                    decoration: BoxDecoration(
-                                      color: isDark ? const Color(0xFF1E293B) : Colors.white,
-                                      borderRadius: BorderRadius.circular(16),
-                                      border: Border.all(
-                                        color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-                                        width: 1.2,
-                                      ),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: Colors.black.withOpacity(isDark ? 0.2 : 0.04),
-                                          blurRadius: 8,
-                                          offset: const Offset(0, 2),
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 780),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: _pickImages,
+                      icon: const Icon(Icons.add_photo_alternate_outlined),
+                      label: Text(getStr('pick_images_from_gallery')),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: c.brandPrimary,
+                        side: BorderSide(color: c.brandPrimary, width: 1.2),
+                        minimumSize: const Size(double.infinity, 50),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    if (_images.isNotEmpty)
+                      Text(
+                        getStr('tap_image_to_crop_deskew'),
+                        style: TextStyle(color: c.textSecondary, fontSize: 12),
+                        textAlign: TextAlign.center,
+                      ),
+                    const SizedBox(height: 12),
+                    Expanded(
+                      child: _images.isEmpty
+                          ? Center(
+                              child: AppEmptyState(
+                                icon: Icons.photo_library_outlined,
+                                title: getStr('no_images_selected'),
+                                primaryActionLabel: getStr('pick_images_from_gallery'),
+                                primaryActionIcon: Icons.add_photo_alternate_outlined,
+                                onPrimaryAction: _pickImages,
+                              ),
+                            )
+                          : LayoutBuilder(
+                              builder: (context, constraints) {
+                                final crossAxisCount = constraints.maxWidth >= 900
+                                    ? 4
+                                    : (constraints.maxWidth >= 600 ? 3 : 2);
+                                return GridView.builder(
+                                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: crossAxisCount,
+                                    crossAxisSpacing: 12,
+                                    mainAxisSpacing: 12,
+                                    childAspectRatio: 0.75,
+                                  ),
+                                  itemCount: _images.length,
+                                  itemBuilder: (context, index) {
+                                    return Stack(
+                                      children: [
+                                        Positioned.fill(
+                                          child: InkWell(
+                                            onTap: () => _editCropDeskew(index),
+                                            borderRadius: BorderRadius.circular(AppRadius.card),
+                                            child: Container(
+                                              decoration: BoxDecoration(
+                                                color: c.surface,
+                                                borderRadius: BorderRadius.circular(AppRadius.card),
+                                                border: Border.all(color: c.border, width: 1),
+                                              ),
+                                              clipBehavior: Clip.antiAlias,
+                                              child: Image.memory(_images[index], fit: BoxFit.cover),
+                                            ),
+                                          ),
+                                        ),
+                                        PositionedDirectional(
+                                          top: 0,
+                                          end: 0,
+                                          child: IconButton(
+                                            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                                            icon: Container(
+                                              width: 28,
+                                              height: 28,
+                                              decoration: BoxDecoration(
+                                                color: Colors.black.withValues(alpha: 0.65),
+                                                shape: BoxShape.circle,
+                                              ),
+                                              child: Icon(Icons.delete_outline, color: c.danger, size: 16),
+                                            ),
+                                            onPressed: () => setState(() => _images.removeAt(index)),
+                                            tooltip: getStr('delete'),
+                                          ),
+                                        ),
+                                        Positioned(
+                                          bottom: 8,
+                                          left: 8,
+                                          right: 8,
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFF111827).withValues(alpha: 0.8),
+                                              borderRadius: BorderRadius.circular(AppRadius.chip),
+                                            ),
+                                            child: Row(
+                                              mainAxisAlignment: MainAxisAlignment.center,
+                                              children: [
+                                                const Icon(Icons.crop_rotate, color: Colors.white, size: 14),
+                                                const SizedBox(width: 4),
+                                                Flexible(
+                                                  child: Text(
+                                                    getStr('crop_deskew'),
+                                                    style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+                                                    overflow: TextOverflow.ellipsis,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
                                         ),
                                       ],
-                                    ),
-                                    clipBehavior: Clip.antiAlias,
-                                    child: Image.memory(_images[index], fit: BoxFit.cover),
-                                  ),
-                                ),
-                              ),
-                              Positioned(
-                                top: 8,
-                                right: 8,
-                                child: Container(
-                                  padding: const EdgeInsets.all(4),
-                                  decoration: const BoxDecoration(
-                                    color: Colors.black54,
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: IconButton(
-                                    icon: const Icon(Icons.delete, color: Colors.redAccent, size: 18),
-                                    padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(),
-                                    onPressed: () => setState(() => _images.removeAt(index)),
-                                  ),
-                                ),
-                              ),
-                              Positioned(
-                                bottom: 8,
-                                left: 8,
-                                right: 8,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
-                                  decoration: BoxDecoration(
-                                    color: Colors.black.withOpacity(0.75),
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      const Icon(Icons.crop_rotate, color: Color(0xFF818CF8), size: 14),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        getStr('crop_deskew'),
-                                        style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ],
-                          );
-                        },
+                                    );
+                                  },
+                                );
+                              },
+                            ),
+                    ),
+                    const SizedBox(height: 12),
+                    ElevatedButton.icon(
+                      onPressed: _images.isEmpty || _isConverting ? null : _createPdfAndOpen,
+                      icon: _isConverting
+                          ? SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(color: c.onBrandPrimary, strokeWidth: 2),
+                            )
+                          : const Icon(Icons.picture_as_pdf_rounded),
+                      label: Text(
+                        _isConverting
+                            ? getStr('creating_pdf')
+                            : '${getStr('create_pdf_and_open')} (${_images.length})',
                       ),
-              ),
-              const SizedBox(height: 12),
-              ElevatedButton.icon(
-                onPressed: _images.isEmpty || _isConverting ? null : _createPdfAndOpen,
-                icon: _isConverting
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                      )
-                    : const Icon(Icons.picture_as_pdf_rounded),
-                label: Text(
-                  _isConverting ? getStr('creating_pdf') : '${getStr('create_pdf_and_open')} (${_images.length})',
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF6366F1),
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                  elevation: 3,
+                      style: ElevatedButton.styleFrom(minimumSize: const Size(double.infinity, 52)),
+                    ),
+                  ],
                 ),
               ),
-            ],
+            ),
           ),
         ),
       ),
-    );
-  }
-
-  Widget _buildProBadge() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)]),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: const Text('PRO', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
     );
   }
 }
 
 // ==========================================
-// 8. OFFICE (WORD/EXCEL) TO PDF CONVERTER SCREEN
+// 5. OFFICE (WORD/EXCEL) TO PDF CONVERTER SCREEN
 // ==========================================
 class OfficeToPdfScreen extends StatefulWidget {
   const OfficeToPdfScreen({super.key});
@@ -1154,17 +994,7 @@ class _OfficeToPdfScreenState extends State<OfficeToPdfScreen> {
   Future<void> _pickOfficeFile() async {
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
-      allowedExtensions: [
-        'doc',
-        'docx',
-        'xls',
-        'xlsx',
-        'ppt',
-        'pptx',
-        'rtf',
-        'odt',
-        'ods',
-      ],
+      allowedExtensions: ['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'rtf', 'odt', 'ods'],
     );
 
     if (result != null && result.files.single.path != null) {
@@ -1189,17 +1019,14 @@ class _OfficeToPdfScreenState extends State<OfficeToPdfScreen> {
         fileBytes: _sourceFileBytes!,
         fileName: _sourceFileName,
       );
-      setState(() {
-        _convertedPdfBytes = res;
-      });
+      if (mounted) setState(() => _convertedPdfBytes = res);
     } catch (e) {
-      debugPrint('Office conversion error: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('$e'),
-            backgroundColor: Colors.red.shade700,
-            duration: const Duration(seconds: 5),
+            content: Text(friendlyErrorMessage(e, fallbackMessage: getStr('generic_error'))),
+            backgroundColor: AppColors.of(context).danger,
+            duration: const Duration(seconds: 4),
           ),
         );
       }
@@ -1213,194 +1040,161 @@ class _OfficeToPdfScreenState extends State<OfficeToPdfScreen> {
     final tempDir = await getTemporaryDirectory();
     final dotIdx = _sourceFileName.lastIndexOf('.');
     final baseName = dotIdx != -1 ? _sourceFileName.substring(0, dotIdx) : _sourceFileName;
-    final pdfFileName = '$baseName.pdf';
-    final file = File('${tempDir.path}/$pdfFileName');
+    final file = File('${tempDir.path}/$baseName.pdf');
     await file.writeAsBytes(_convertedPdfBytes!);
-    await Share.shareXFiles([XFile(file.path)], text: 'מסמך PDF שהומר מ-$_sourceFileName');
+    await Share.shareXFiles([XFile(file.path)], text: '$baseName.pdf');
   }
 
   IconData _getFileIcon(String fileName) {
     final lower = fileName.toLowerCase();
     if (lower.endsWith('.xls') || lower.endsWith('.xlsx') || lower.endsWith('.ods')) {
-      return Icons.table_chart_rounded;
+      return Icons.table_chart_outlined;
     }
     if (lower.endsWith('.ppt') || lower.endsWith('.pptx')) {
-      return Icons.slideshow_rounded;
+      return Icons.slideshow_outlined;
     }
-    return Icons.description_rounded;
-  }
-
-  Color _getFileColor(String fileName) {
-    final lower = fileName.toLowerCase();
-    if (lower.endsWith('.xls') || lower.endsWith('.xlsx') || lower.endsWith('.ods')) {
-      return const Color(0xFF10B981);
-    }
-    if (lower.endsWith('.ppt') || lower.endsWith('.pptx')) {
-      return const Color(0xFFF59E0B);
-    }
-    return const Color(0xFF2563EB);
+    return Icons.description_outlined;
   }
 
   @override
   Widget build(BuildContext context) {
-    final isHe = appLanguage.value == 'he';
+    final isRtlLang = isRtl(appLanguage.value);
+    final c = AppColors.of(context);
+
     return Directionality(
-      textDirection: isHe ? TextDirection.rtl : TextDirection.ltr,
+      textDirection: isRtlLang ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
         appBar: AppBar(
-          title: Text(getStr('word_excel_to_pdf')),
-          actions: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Center(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)]),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: const Text('PRO', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+          title: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  getStr('word_excel_to_pdf'),
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17),
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
-            ),
-          ],
+              const SizedBox(width: 8),
+              ProBadge(isPro: IapService.instance.isPro.value, compact: true),
+            ],
+          ),
         ),
         body: SingleChildScrollView(
           padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Card(
-                elevation: 0,
-                color: Theme.of(context).colorScheme.surfaceVariant.withOpacity(0.4),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                child: Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: Column(
-                    children: [
-                      Icon(
-                        _sourceFileBytes != null ? _getFileIcon(_sourceFileName) : Icons.cloud_upload_outlined,
-                        size: 56,
-                        color: _sourceFileBytes != null ? _getFileColor(_sourceFileName) : const Color(0xFF6366F1),
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        _sourceFileBytes != null ? _sourceFileName : getStr('select_office_doc'),
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                        textAlign: TextAlign.center,
-                      ),
-                      if (_sourceFileBytes != null) ...[
-                        const SizedBox(height: 6),
-                        Text(
-                          formatFileSize(_sourceFileSize),
-                          style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 13),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 680),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_sourceFileBytes == null)
+                    AppEmptyState(
+                      icon: Icons.description_outlined,
+                      title: getStr('select_office_doc'),
+                      subtitle: getStr('word_excel_to_pdf_desc'),
+                      primaryActionLabel: getStr('choose_office_btn'),
+                      primaryActionIcon: Icons.file_open_rounded,
+                      onPrimaryAction: _pickOfficeFile,
+                    )
+                  else
+                    AppDocumentCard(
+                      leading: Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: c.brandPrimarySubtle,
+                          borderRadius: BorderRadius.circular(AppRadius.control),
                         ),
-                      ],
-                      const SizedBox(height: 16),
-                      ElevatedButton.icon(
+                        child: Icon(_getFileIcon(_sourceFileName), color: c.brandPrimary, size: 24),
+                      ),
+                      title: _sourceFileName,
+                      subtitle: formatFileSize(_sourceFileSize),
+                      trailing: IconButton(
                         onPressed: _isConverting ? null : _pickOfficeFile,
-                        icon: const Icon(Icons.file_open_rounded),
-                        label: Text(_sourceFileBytes == null ? (isHe ? 'בחר קובץ Word / Excel' : 'Choose Document') : (isHe ? 'החלף קובץ' : 'Change Document')),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF4F46E5),
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        ),
+                        icon: Icon(Icons.refresh_rounded, color: c.brandPrimary),
+                        constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                        tooltip: getStr('change_document'),
                       ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 20),
-              if (_sourceFileBytes != null && _convertedPdfBytes == null) ...[
-                ElevatedButton.icon(
-                  onPressed: _isConverting ? null : _convertDocument,
-                  icon: _isConverting
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                        )
-                      : const Icon(Icons.picture_as_pdf_rounded),
-                  label: Text(
-                    _isConverting ? (isHe ? 'ממיר מסמך ל-PDF...' : 'Converting to PDF...') : (isHe ? 'המר עכשיו ל-PDF' : 'Convert to PDF Now'),
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                  ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF10B981),
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                  ),
-                ),
-              ],
-              if (_convertedPdfBytes != null) ...[
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF10B981).withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: const Color(0xFF10B981).withOpacity(0.3)),
-                  ),
-                  child: Column(
-                    children: [
-                      const Row(
+                    ),
+                  const SizedBox(height: 20),
+                  if (_sourceFileBytes != null && _convertedPdfBytes == null)
+                    ElevatedButton.icon(
+                      onPressed: _isConverting ? null : _convertDocument,
+                      icon: _isConverting
+                          ? SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(color: c.onBrandPrimary, strokeWidth: 2),
+                            )
+                          : const Icon(Icons.picture_as_pdf_rounded),
+                      label: Text(_isConverting ? getStr('converting_now_btn') : getStr('convert_now_btn')),
+                      style: ElevatedButton.styleFrom(minimumSize: const Size(double.infinity, 52)),
+                    ),
+                  if (_convertedPdfBytes != null) ...[
+                    Container(
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        color: c.successSubtle,
+                        borderRadius: BorderRadius.circular(AppRadius.card),
+                        border: Border.all(color: c.success.withValues(alpha: 0.4), width: 1.2),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Icon(Icons.check_circle, color: Color(0xFF10B981), size: 24),
-                          SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              'המסמך הומר בהצלחה ל-PDF!',
-                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF065F46)),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'גודל PDF שנוצר: ${formatFileSize(_convertedPdfBytes!.length)}',
-                        style: const TextStyle(fontSize: 13, color: Color(0xFF047857)),
-                      ),
-                      const SizedBox(height: 16),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: ElevatedButton.icon(
-                              onPressed: () {
-                                Navigator.pop(context, _convertedPdfBytes);
-                              },
-                              icon: const Icon(Icons.draw_rounded),
-                              label: const Text('פתח לחתימה בעורך', style: TextStyle(fontWeight: FontWeight.bold)),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF4F46E5),
-                                foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(vertical: 14),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          Row(
+                            children: [
+                              Icon(Icons.check_circle_rounded, color: c.success, size: 26),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  getStr('office_converted_success'),
+                                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16, color: c.textPrimary),
+                                ),
                               ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            '${getStr('office_pdf_size')} ${formatFileSize(_convertedPdfBytes!.length)}',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: c.textSecondary,
+                              fontFeatures: const [FontFeature.tabularFigures()],
                             ),
                           ),
-                          const SizedBox(width: 10),
-                          IconButton.filledTonal(
-                            onPressed: _shareConvertedPdf,
-                            icon: const Icon(Icons.share_rounded),
-                            tooltip: 'שתף PDF',
-                            style: IconButton.styleFrom(
-                              padding: const EdgeInsets.all(14),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                            ),
+                          const SizedBox(height: 16),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: ElevatedButton.icon(
+                                  onPressed: () => Navigator.pop(context, _convertedPdfBytes),
+                                  icon: const Icon(Icons.draw_rounded, size: 18),
+                                  label: Text(getStr('open_to_sign')),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              OutlinedButton.icon(
+                                onPressed: _shareConvertedPdf,
+                                icon: const Icon(Icons.share_rounded, size: 18),
+                                label: Text(getStr('share_pdf')),
+                                style: OutlinedButton.styleFrom(
+                                  backgroundColor: c.surface,
+                                  minimumSize: const Size(0, 48),
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
-                    ],
-                  ),
-                ),
-              ],
-            ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
           ),
         ),
       ),
     );
   }
 }
-

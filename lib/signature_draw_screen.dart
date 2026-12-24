@@ -1,7 +1,8 @@
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'main.dart' show appLanguage, getStr;
+import 'app_theme.dart';
+import 'main.dart' show appLanguage, getStr, isRtl;
 
 /// Represents a single stroke drawn on the canvas (either pen or eraser).
 class DrawStroke {
@@ -299,18 +300,17 @@ class _SignatureDrawScreenState extends State<SignatureDrawScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isHebrew = appLanguage.value == 'he';
+    final isRtlLang = isRtl(appLanguage.value);
     final allStrokes = [..._strokes, if (_currentStroke != null) _currentStroke!];
 
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
+    final c = AppColors.of(context);
 
     return PopScope(
       canPop: true,
       child: Directionality(
-        textDirection: isHebrew ? TextDirection.rtl : TextDirection.ltr,
+        textDirection: isRtlLang ? TextDirection.rtl : TextDirection.ltr,
         child: Scaffold(
-          backgroundColor: theme.scaffoldBackgroundColor,
+          backgroundColor: c.canvasBg,
           body: SafeArea(
             child: Row(
               children: [
@@ -327,22 +327,12 @@ class _SignatureDrawScreenState extends State<SignatureDrawScreen> {
                       // Signature Canvas
                       Expanded(
                         child: Padding(
-                          padding: const EdgeInsets.fromLTRB(8, 0, 16, 12),
+                          padding: const EdgeInsetsDirectional.fromSTEB(8, 0, 16, 12),
                           child: Container(
                             decoration: BoxDecoration(
                               color: Colors.white,
-                              borderRadius: BorderRadius.circular(18),
-                              border: Border.all(
-                                color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-                                width: 1.5,
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withOpacity(isDark ? 0.3 : 0.08),
-                                  blurRadius: 16,
-                                  offset: const Offset(0, 4),
-                                ),
-                              ],
+                              borderRadius: BorderRadius.circular(AppRadius.card),
+                              border: Border.all(color: c.border, width: 1.2),
                             ),
                             child: ClipRRect(
                               borderRadius: BorderRadius.circular(18),
@@ -393,88 +383,63 @@ class _SignatureDrawScreenState extends State<SignatureDrawScreen> {
   }
 
   Widget _buildTopBar(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final primaryColor = theme.colorScheme.primary;
+    final c = AppColors.of(context);
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: Row(
         children: [
-          // Cancel / Close button
           IconButton(
-            icon: Icon(
-              Icons.close_rounded,
-              color: isDark ? Colors.white70 : const Color(0xFF475569),
-              size: 26,
-            ),
+            icon: Icon(Icons.close_rounded, color: c.textSecondary, size: 26),
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
             tooltip: getStr('cancel'),
             onPressed: () => Navigator.pop(context),
           ),
           const SizedBox(width: 8),
           Text(
             getStr('draw_signature'),
-            style: TextStyle(
-              color: theme.colorScheme.onSurface,
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-            ),
+            style: TextStyle(color: c.textPrimary, fontSize: 18, fontWeight: FontWeight.w700),
           ),
           const Spacer(),
-
-          // Undo Action
           IconButton(
             icon: Icon(
               Icons.undo_rounded,
-              color: _strokes.isNotEmpty
-                  ? (isDark ? Colors.white : const Color(0xFF334155))
-                  : Colors.grey.withOpacity(0.4),
+              color: _strokes.isNotEmpty ? c.textPrimary : c.border,
               size: 24,
             ),
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
             tooltip: getStr('undo_last'),
             onPressed: _strokes.isNotEmpty ? _undo : null,
           ),
-
-          // Redo Action
           IconButton(
             icon: Icon(
               Icons.redo_rounded,
-              color: _redoStack.isNotEmpty
-                  ? (isDark ? Colors.white : const Color(0xFF334155))
-                  : Colors.grey.withOpacity(0.4),
+              color: _redoStack.isNotEmpty ? c.textPrimary : c.border,
               size: 24,
             ),
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
             tooltip: 'Redo',
             onPressed: _redoStack.isNotEmpty ? _redo : null,
           ),
-
-          // Clear Canvas Action
           IconButton(
             icon: Icon(
               Icons.delete_outline_rounded,
-              color: _strokes.isNotEmpty ? Colors.redAccent : Colors.grey.withOpacity(0.4),
+              color: _strokes.isNotEmpty ? c.danger : c.border,
               size: 24,
             ),
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
             tooltip: getStr('clear_canvas'),
             onPressed: _strokes.isNotEmpty ? _clearCanvas : null,
           ),
-          const SizedBox(width: 12),
-
-          // Save / Done Button
+          const SizedBox(width: 8),
           ElevatedButton.icon(
             style: ElevatedButton.styleFrom(
-              backgroundColor: primaryColor,
-              foregroundColor: Colors.white,
+              minimumSize: const Size(0, 44),
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-              elevation: 2,
             ),
             onPressed: _saveAndReturn,
             icon: const Icon(Icons.check_rounded, size: 20),
-            label: Text(
-              getStr('save'),
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-            ),
+            label: Text(getStr('save')),
           ),
         ],
       ),
@@ -482,25 +447,15 @@ class _SignatureDrawScreenState extends State<SignatureDrawScreen> {
   }
 
   Widget _buildSidebar(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
+    final c = AppColors.of(context);
 
     return Container(
       width: 76,
-      margin: const EdgeInsets.fromLTRB(12, 8, 8, 12),
+      margin: const EdgeInsetsDirectional.fromSTEB(12, 8, 8, 12),
       decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: isDark ? const Color(0xFF334155) : const Color(0xFFEEF2F6),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(isDark ? 0.25 : 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 2),
-          ),
-        ],
+        color: c.surface,
+        borderRadius: BorderRadius.circular(AppRadius.card),
+        border: Border.all(color: c.border, width: 1),
       ),
       child: Column(
         children: [
@@ -521,7 +476,7 @@ class _SignatureDrawScreenState extends State<SignatureDrawScreen> {
           ),
 
           Divider(
-            color: isDark ? Colors.white24 : const Color(0xFFE2E8F0),
+            color: c.border,
             height: 20,
             indent: 10,
             endIndent: 10,
@@ -541,26 +496,15 @@ class _SignatureDrawScreenState extends State<SignatureDrawScreen> {
                           onTap: () => setState(() => _selectedColor = color),
                           child: AnimatedContainer(
                             duration: const Duration(milliseconds: 180),
-                            width: 32,
-                            height: 32,
+                            width: 34,
+                            height: 34,
                             decoration: BoxDecoration(
                               color: color,
                               shape: BoxShape.circle,
                               border: Border.all(
-                                color: _selectedColor == color
-                                    ? (isDark ? Colors.white : const Color(0xFF6366F1))
-                                    : Colors.grey.withOpacity(0.3),
+                                color: _selectedColor == color ? c.brandPrimary : c.border,
                                 width: _selectedColor == color ? 2.5 : 1.0,
                               ),
-                              boxShadow: _selectedColor == color
-                                  ? [
-                                      BoxShadow(
-                                        color: color.withOpacity(0.5),
-                                        blurRadius: 6,
-                                        spreadRadius: 1,
-                                      )
-                                    ]
-                                  : null,
                             ),
                             child: _selectedColor == color
                                 ? const Icon(Icons.check, size: 16, color: Colors.white)
@@ -570,7 +514,7 @@ class _SignatureDrawScreenState extends State<SignatureDrawScreen> {
                       ),
 
                     Divider(
-                      color: isDark ? Colors.white24 : const Color(0xFFE2E8F0),
+                      color: c.border,
                       height: 16,
                       indent: 10,
                       endIndent: 10,
@@ -583,20 +527,20 @@ class _SignatureDrawScreenState extends State<SignatureDrawScreen> {
                         child: GestureDetector(
                           onTap: () => setState(() => _penWidth = _strokeWidths[i]),
                           child: Container(
-                            width: 34,
-                            height: 28,
+                            width: 40,
+                            height: 32,
                             decoration: BoxDecoration(
                               color: _penWidth == _strokeWidths[i]
-                                  ? theme.colorScheme.primary.withOpacity(0.15)
+                                  ? c.brandPrimarySubtle
                                   : Colors.transparent,
-                              borderRadius: BorderRadius.circular(8),
+                              borderRadius: BorderRadius.circular(AppRadius.chip),
                             ),
                             alignment: Alignment.center,
                             child: Container(
                               width: 18,
                               height: _strokeWidths[i] + 1.0,
                               decoration: BoxDecoration(
-                                color: isDark ? Colors.white : const Color(0xFF334155),
+                                color: c.textPrimary,
                                 borderRadius: BorderRadius.circular(4),
                               ),
                             ),
@@ -611,11 +555,11 @@ class _SignatureDrawScreenState extends State<SignatureDrawScreen> {
                         child: GestureDetector(
                           onTap: () => setState(() => _eraserWidth = _eraserWidths[i]),
                           child: Container(
-                            width: 38,
-                            height: 38,
+                            width: 44,
+                            height: 44,
                             decoration: BoxDecoration(
                               color: _eraserWidth == _eraserWidths[i]
-                                  ? theme.colorScheme.primary.withOpacity(0.15)
+                                  ? c.brandPrimarySubtle
                                   : Colors.transparent,
                               shape: BoxShape.circle,
                             ),
@@ -624,10 +568,10 @@ class _SignatureDrawScreenState extends State<SignatureDrawScreen> {
                               width: (i + 1) * 8.0,
                               height: (i + 1) * 8.0,
                               decoration: BoxDecoration(
-                                color: isDark ? Colors.white70 : const Color(0xFF64748B),
+                                color: c.textSecondary,
                                 shape: BoxShape.circle,
                                 border: Border.all(
-                                  color: isDark ? Colors.white : const Color(0xFF334155),
+                                  color: c.textPrimary,
                                   width: 1.5,
                                 ),
                               ),
@@ -652,22 +596,20 @@ class _SignatureDrawScreenState extends State<SignatureDrawScreen> {
     required String label,
     required VoidCallback onTap,
   }) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
+    final c = AppColors.of(context);
 
     return GestureDetector(
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
         width: 56,
+        constraints: const BoxConstraints(minHeight: 48),
         padding: const EdgeInsets.symmetric(vertical: 8),
         decoration: BoxDecoration(
-          color: isSelected
-              ? theme.colorScheme.primary
-              : (isDark ? Colors.white.withOpacity(0.06) : const Color(0xFFF1F5F9)),
-          borderRadius: BorderRadius.circular(14),
+          color: isSelected ? c.brandPrimary : c.surfaceSubtle,
+          borderRadius: BorderRadius.circular(AppRadius.control),
           border: Border.all(
-            color: isSelected ? theme.colorScheme.primary : Colors.transparent,
+            color: isSelected ? c.brandPrimary : c.border,
           ),
         ),
         child: Column(
@@ -676,15 +618,15 @@ class _SignatureDrawScreenState extends State<SignatureDrawScreen> {
             Icon(
               icon,
               size: 22,
-              color: isSelected ? Colors.white : (isDark ? Colors.white70 : const Color(0xFF475569)),
+              color: isSelected ? c.onBrandPrimary : c.textSecondary,
             ),
             const SizedBox(height: 3),
             Text(
               label,
               style: TextStyle(
                 fontSize: 10.5,
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                color: isSelected ? Colors.white : (isDark ? Colors.white70 : const Color(0xFF475569)),
+                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                color: isSelected ? c.onBrandPrimary : c.textSecondary,
               ),
               textAlign: TextAlign.center,
               overflow: TextOverflow.ellipsis,
