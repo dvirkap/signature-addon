@@ -28,6 +28,7 @@ import 'batch_sign_dialog.dart';
 import 'pdf_tools_screens.dart';
 import 'office_conversion_service.dart';
 import 'deep_link_service.dart';
+import 'incoming_document_context.dart';
 import 'app_theme.dart';
 import 'ui_components.dart';
 
@@ -690,13 +691,58 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
             await _handleAssistantDeepLink(request);
           }
         }
+      } else if (intentData['sharedPdfPaths'] != null) {
+        setState(() => _isLoading = true);
+        final List<dynamic> pdfPaths = intentData['sharedPdfPaths'];
+        final List<Uint8List> pdfBytesList = [];
+        for (final path in pdfPaths) {
+          final file = File(path.toString());
+          if (await file.exists()) {
+            pdfBytesList.add(await file.readAsBytes());
+          }
+        }
+        if (pdfBytesList.isNotEmpty && mounted) {
+          final mergedBytes = pdfBytesList.length == 1
+              ? pdfBytesList.first
+              : await PdfToolsService.mergePdfs(pdfBytesList);
+          final firstRawName = (intentData['sharedPdfNames'] is List && (intentData['sharedPdfNames'] as List).isNotEmpty)
+              ? (intentData['sharedPdfNames'] as List).first.toString()
+              : 'merged_${DateTime.now().millisecondsSinceEpoch}.pdf';
+          final docName = pdfBytesList.length == 1
+              ? firstRawName
+              : 'merged_${DateTime.now().millisecondsSinceEpoch}.pdf';
+          final incomingCtx = IncomingDocumentContext.fromIntentMap(
+            intentData,
+            isOriginalPdf: pdfBytesList.length == 1,
+          );
+          if (pdfBytesList.length > 1 && mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  getStr('merged_shared_pdfs').replaceAll('{count}', '${pdfBytesList.length}'),
+                ),
+              ),
+            );
+          }
+          _openEditor(mergedBytes, docName, incomingContext: incomingCtx);
+        }
       } else if (intentData['filePath'] != null) {
         final String path = intentData['filePath'];
         final String name = intentData['fileName'] ?? 'document.pdf';
         final file = File(path);
         if (await file.exists()) {
           final bytes = await file.readAsBytes();
-          await _processAndOpenDocument(bytes, name, filePath: path);
+          final isPdf = name.toLowerCase().endsWith('.pdf');
+          final incomingCtx = IncomingDocumentContext.fromIntentMap(
+            intentData,
+            isOriginalPdf: isPdf,
+          );
+          await _processAndOpenDocument(
+            bytes,
+            name,
+            filePath: path,
+            incomingContext: incomingCtx,
+          );
         }
       } else if (intentData['sharedImages'] != null) {
         setState(() => _isLoading = true);
@@ -709,6 +755,10 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
           }
         }
         if (imageBytesList.isNotEmpty && mounted) {
+          final incomingCtx = IncomingDocumentContext.fromIntentMap(
+            intentData,
+            isOriginalPdf: false,
+          );
           final result = await Navigator.push<Uint8List>(
             context,
             MaterialPageRoute(
@@ -722,7 +772,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
           if (result != null) {
             final timestamp = DateTime.now().millisecondsSinceEpoch;
             final String docName = 'scan_$timestamp.pdf';
-            _openEditor(result, docName);
+            _openEditor(result, docName, incomingContext: incomingCtx);
           }
         }
       }
@@ -866,7 +916,38 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
     String name, {
     String? filePath,
     AssistantSignRequest? assistantRequest,
+    IncomingDocumentContext? incomingContext,
   }) async {
+    final lowerName = name.toLowerCase();
+    final isImage = lowerName.endsWith('.jpg') ||
+        lowerName.endsWith('.jpeg') ||
+        lowerName.endsWith('.png') ||
+        lowerName.endsWith('.webp');
+    if (isImage) {
+      if (!mounted) return;
+      final result = await Navigator.push<Uint8List>(
+        context,
+        MaterialPageRoute(
+          builder: (context) => PageEditorScreen(
+            pdfBytes: Uint8List(0),
+            isPro: IapService.instance.isPro.value,
+            initialSharedImages: [bytes],
+          ),
+        ),
+      );
+      if (result != null && mounted) {
+        final dotIdx = name.lastIndexOf('.');
+        final baseName = dotIdx != -1 ? name.substring(0, dotIdx) : name;
+        _openEditor(
+          result,
+          '$baseName.pdf',
+          assistantRequest: assistantRequest,
+          incomingContext: incomingContext,
+        );
+      }
+      return;
+    }
+
     if (OfficeConversionService.isOfficeFile(name)) {
       try {
         final pdfBytes = await OfficeConversionService.convertOfficeToPdf(
@@ -878,7 +959,13 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
           final dotIdx = name.lastIndexOf('.');
           final baseName = dotIdx != -1 ? name.substring(0, dotIdx) : name;
           final cleanPdfName = '$baseName.pdf';
-          _openEditor(pdfBytes, cleanPdfName, filePath: filePath, assistantRequest: assistantRequest);
+          _openEditor(
+            pdfBytes,
+            cleanPdfName,
+            filePath: filePath,
+            assistantRequest: assistantRequest,
+            incomingContext: incomingContext,
+          );
         }
       } catch (e) {
         if (mounted) {
@@ -894,7 +981,13 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
       return;
     }
 
-    _openEditor(bytes, name, filePath: filePath, assistantRequest: assistantRequest);
+    _openEditor(
+      bytes,
+      name,
+      filePath: filePath,
+      assistantRequest: assistantRequest,
+      incomingContext: incomingContext,
+    );
   }
 
   Future<void> _pickPdfFile({AssistantSignRequest? assistantRequest}) async {
@@ -913,6 +1006,10 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
           'rtf',
           'odt',
           'ods',
+          'jpg',
+          'jpeg',
+          'png',
+          'webp',
         ],
       );
       if (result != null && result.files.single.path != null) {
@@ -1185,7 +1282,13 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                           }
                         }
                       },
-                      onLongPress: () => Share.shareXFiles([XFile(entry.file.path)]),
+                      onLongPress: () => Share.shareXFiles([
+                        XFile(
+                          entry.file.path,
+                          mimeType: 'application/pdf',
+                          name: entry.displayName,
+                        ),
+                      ], subject: entry.displayName),
                     );
                   },
                 ),
@@ -1348,6 +1451,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
     String name, {
     String? filePath,
     AssistantSignRequest? assistantRequest,
+    IncomingDocumentContext? incomingContext,
   }) {
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -1356,6 +1460,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
           pdfName: name,
           filePath: filePath,
           assistantRequest: assistantRequest,
+          incomingContext: incomingContext,
         ),
       ),
     ).then((_) => _loadRecentFiles());
@@ -2279,6 +2384,7 @@ class EditorScreen extends StatefulWidget {
   final String pdfName;
   final String? filePath;
   final AssistantSignRequest? assistantRequest;
+  final IncomingDocumentContext? incomingContext;
 
   const EditorScreen({
     super.key,
@@ -2286,6 +2392,7 @@ class EditorScreen extends StatefulWidget {
     required this.pdfName,
     this.filePath,
     this.assistantRequest,
+    this.incomingContext,
   });
 
   @override
@@ -2533,6 +2640,9 @@ class _EditorScreenState extends State<EditorScreen> {
     final c = AppColors.of(context);
     final isRtlLang = isRtl(appLanguage.value);
     final filename = savedFile.path.split(Platform.isWindows ? '\\' : '/').last;
+    final incoming = widget.incomingContext;
+    final hasRoundTrip = Platform.isAndroid && (incoming?.hasRoundTripOption == true);
+    const intentChannel = MethodChannel('com.freesignpdf.app/intent');
 
     await showModalBottomSheet<void>(
       context: context,
@@ -2581,14 +2691,57 @@ class _EditorScreenState extends State<EditorScreen> {
               ),
             ),
             const SizedBox(height: 16),
-            ElevatedButton.icon(
-              onPressed: () async {
-                Navigator.pop(sheetCtx);
-                await Share.shareXFiles([XFile(savedFile.path)], text: getStr('app_title'));
-              },
-              icon: const Icon(Icons.share_rounded, size: 20),
-              label: Text(getStr('share_now')),
-            ),
+            if (Platform.isAndroid && incoming?.canWriteBack == true) ...[
+              ElevatedButton.icon(
+                onPressed: () async {
+                  Navigator.pop(sheetCtx);
+                  await _writeBackToSource(intentChannel, incoming!, savedFile, filename);
+                },
+                icon: const Icon(Icons.save_rounded, size: 20),
+                label: Text(
+                  incoming!.sourceAppLabel != null
+                      ? getStr('save_back_to_app').replaceAll('{app}', incoming.sourceAppLabel!)
+                      : getStr('save_back_to_source'),
+                ),
+              ),
+              const SizedBox(height: 10),
+            ] else if (Platform.isAndroid && incoming?.canShareBackToSource == true && incoming?.sourcePackage != null) ...[
+              ElevatedButton.icon(
+                onPressed: () async {
+                  Navigator.pop(sheetCtx);
+                  await _shareBackToSourceApp(intentChannel, incoming!, savedFile, filename);
+                },
+                icon: const Icon(Icons.reply_rounded, size: 20),
+                label: Text(
+                  incoming!.sourceAppLabel != null
+                      ? getStr('share_back_to_app').replaceAll('{app}', incoming.sourceAppLabel!)
+                      : getStr('share_now'),
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
+            if (hasRoundTrip)
+              OutlinedButton.icon(
+                onPressed: () async {
+                  Navigator.pop(sheetCtx);
+                  await Share.shareXFiles([
+                    XFile(savedFile.path, mimeType: 'application/pdf', name: filename),
+                  ], subject: filename, text: filename);
+                },
+                icon: const Icon(Icons.share_rounded, size: 20),
+                label: Text(getStr('share_to_other_app')),
+              )
+            else
+              ElevatedButton.icon(
+                onPressed: () async {
+                  Navigator.pop(sheetCtx);
+                  await Share.shareXFiles([
+                    XFile(savedFile.path, mimeType: 'application/pdf', name: filename),
+                  ], subject: filename, text: filename);
+                },
+                icon: const Icon(Icons.share_rounded, size: 20),
+                label: Text(getStr('share_now')),
+              ),
             const SizedBox(height: 10),
             OutlinedButton.icon(
               onPressed: () async {
@@ -2598,6 +2751,17 @@ class _EditorScreenState extends State<EditorScreen> {
               icon: const Icon(Icons.download_rounded, size: 20),
               label: Text(getStr('save_to_downloads')),
             ),
+            if (Platform.isAndroid) ...[
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  Navigator.pop(sheetCtx);
+                  await _saveDocumentAs(intentChannel, savedFile, filename);
+                },
+                icon: const Icon(Icons.drive_file_move_outlined, size: 20),
+                label: Text(getStr('save_as_cloud_folder')),
+              ),
+            ],
             const SizedBox(height: 4),
             TextButton(
               onPressed: () => Navigator.pop(sheetCtx),
@@ -2609,44 +2773,123 @@ class _EditorScreenState extends State<EditorScreen> {
     );
   }
 
+  Future<void> _writeBackToSource(
+    MethodChannel channel,
+    IncomingDocumentContext incoming,
+    File savedFile,
+    String filename,
+  ) async {
+    try {
+      await channel.invokeMethod('writeBackToSourceUri', {
+        'sourceUri': incoming.sourceUri,
+        'filePath': savedFile.path,
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(getStr('saved_back_success')),
+            backgroundColor: AppColors.of(context).success,
+          ),
+        );
+      }
+    } on PlatformException {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(getStr('save_back_failed_fallback')),
+            action: SnackBarAction(
+              label: getStr('save_as_cloud_folder'),
+              onPressed: () => _saveDocumentAs(channel, savedFile, filename),
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(friendlyErrorMessage(e, fallbackMessage: getStr('generic_error')))),
+        );
+      }
+    }
+  }
+
+  Future<void> _shareBackToSourceApp(
+    MethodChannel channel,
+    IncomingDocumentContext incoming,
+    File savedFile,
+    String filename,
+  ) async {
+    try {
+      await channel.invokeMethod('shareBackToSourceApp', {
+        'filePath': savedFile.path,
+        'targetPackage': incoming.sourcePackage,
+        'fileName': filename,
+      });
+    } catch (_) {
+      await Share.shareXFiles([
+        XFile(savedFile.path, mimeType: 'application/pdf', name: filename),
+      ], subject: filename, text: filename);
+    }
+  }
+
+  Future<void> _saveDocumentAs(
+    MethodChannel channel,
+    File savedFile,
+    String filename,
+  ) async {
+    try {
+      final savedName = await channel.invokeMethod<String>('saveDocumentAs', {
+        'filePath': savedFile.path,
+        'suggestedFileName': filename,
+      });
+      if (savedName != null && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(getStr('saved_to_location').replaceAll('{location}', savedName)),
+            backgroundColor: AppColors.of(context).success,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(friendlyErrorMessage(e, fallbackMessage: getStr('generic_error')))),
+        );
+      }
+    }
+  }
+
   Future<void> _exportFileToDownloads(File savedFile, String filename) async {
     try {
-      final bytes = await savedFile.readAsBytes();
-      String? targetDirPath;
-      bool savedSuccessfully = false;
-
       if (Platform.isAndroid) {
-        final defaultDownloadDir = Directory('/storage/emulated/0/Download');
-        if (await defaultDownloadDir.exists()) {
-          try {
-            final targetFile = File('${defaultDownloadDir.path}/$filename');
-            await targetFile.writeAsBytes(bytes);
-            targetDirPath = defaultDownloadDir.path;
-            savedSuccessfully = true;
-          } catch (e) {
-            debugPrint('Writing to Downloads failed: $e');
-          }
+        const intentChannel = MethodChannel('com.freesignpdf.app/intent');
+        final savedLocation = await intentChannel.invokeMethod<String>('saveToDownloadsMediaStore', {
+          'filePath': savedFile.path,
+          'fileName': filename,
+        });
+        if (savedLocation != null && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(getStr('saved_to_location').replaceAll('{location}', savedLocation)),
+              backgroundColor: AppColors.of(context).success,
+            ),
+          );
         }
+        return;
       }
 
-      if (!savedSuccessfully) {
-        final selectedDir = await FilePicker.platform.getDirectoryPath();
-        if (selectedDir != null) {
-          final targetFile = File('$selectedDir/$filename');
-          await targetFile.writeAsBytes(bytes);
-          targetDirPath = selectedDir;
-          savedSuccessfully = true;
-        } else {
-          return;
-        }
-      }
+      final bytes = await savedFile.readAsBytes();
+      final selectedDir = await FilePicker.platform.getDirectoryPath();
+      if (selectedDir == null) return;
+      final targetFile = File('$selectedDir/$filename');
+      await targetFile.writeAsBytes(bytes);
 
-      if (savedSuccessfully && mounted) {
-        final successMsg = appLanguage.value == 'he'
-            ? 'המסמך נשמר בהצלחה ב-$targetDirPath'
-            : 'Document saved successfully to $targetDirPath';
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(successMsg), backgroundColor: AppColors.of(context).success),
+          SnackBar(
+            content: Text(getStr('saved_to_location').replaceAll('{location}', selectedDir)),
+            backgroundColor: AppColors.of(context).success,
+          ),
         );
       }
     } catch (e) {
@@ -6710,7 +6953,13 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
                                                 icon: Icon(Icons.share_outlined, color: c.brandPrimary, size: 20),
                                                 constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
                                                 tooltip: getStr('share_document'),
-                                                onPressed: () => Share.shareXFiles([XFile(entry.file.path)]),
+                                                onPressed: () => Share.shareXFiles([
+                                                  XFile(
+                                                    entry.file.path,
+                                                    mimeType: 'application/pdf',
+                                                    name: entry.displayName,
+                                                  ),
+                                                ], subject: entry.displayName),
                                               ),
                                               IconButton(
                                                 icon: Icon(Icons.delete_outline, color: c.danger, size: 20),
@@ -6794,7 +7043,13 @@ class PdfReaderScreen extends StatelessWidget {
             IconButton(
               icon: const Icon(Icons.share_outlined),
               tooltip: getStr('share_document'),
-              onPressed: () => Share.shareXFiles([XFile(file.path)]),
+              onPressed: () => Share.shareXFiles([
+                XFile(
+                  file.path,
+                  mimeType: 'application/pdf',
+                  name: getPdfDisplayName(file),
+                ),
+              ], subject: getPdfDisplayName(file)),
             ),
           ],
         ),
