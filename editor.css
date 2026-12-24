@@ -554,17 +554,78 @@ body {
   box-shadow: 0 4px 6px var(--shadow-color);
 }
 
+.sig-card.is-default {
+  border-color: #d97706;
+  border-width: 1.5px;
+}
+
 .sig-card-img-wrapper {
   background: white;
   border-radius: 6px;
-  height: 80px;
+  height: 84px;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 8px;
+  padding: 24px 8px 8px;
   margin-bottom: 8px;
   border: 1px solid var(--border-color);
   transition: border-color 0.25s ease;
+  position: relative;
+}
+
+.sig-card-star {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.05);
+  color: #64748b;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.15s, color 0.15s;
+}
+
+html[dir="ltr"] .sig-card-star {
+  right: auto;
+  left: 4px;
+}
+
+.sig-card-star:hover {
+  background: rgba(217, 119, 6, 0.14);
+  color: #92400e;
+}
+
+.sig-card-star.active {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid rgba(146, 64, 14, 0.25);
+}
+
+.sig-default-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #92400e;
+  background: #fef3c7;
+  border: 1px solid rgba(146, 64, 14, 0.25);
+  border-radius: 6px;
+  padding: 1px 6px;
+  line-height: 1.4;
+}
+
+html[dir="ltr"] .sig-default-badge {
+  left: auto;
+  right: 6px;
 }
 
 .sig-card img {

@@ -58,6 +58,7 @@ let pdfFileName = "document.pdf";
 let activeFileHandle = null; // File System Access API handle for round-trip save-back
 let totalPagesCount = 1;
 let savedSignatures = [];
+let defaultSignatureId = null;
 let placedInstances = [];
 let activeInstanceId = null;
 let pageDimensions = []; // [{width, height}, ...] in PDF points
@@ -564,13 +565,21 @@ async function loadSavedSignatures() {
   const container = document.getElementById('signatures-list');
   container.innerHTML = '';
 
-  const syncR = await chrome.storage.sync.get(['signature_list']);
+  const syncR = await chrome.storage.sync.get(['signature_list', 'defaultSignatureId']);
   const localR = await chrome.storage.local.get(['signature_list']);
+  defaultSignatureId = syncR.defaultSignatureId || null;
   const syncList = syncR.signature_list || [];
   const localList = localR.signature_list || [];
   
   // Merge lists (prefer local attributes if ID matches, in case local holds the image data)
-  const merged = [...localList, ...syncList.filter(s => !localList.some(l => l.id === s.id))];
+  let merged = [...localList, ...syncList.filter(s => !localList.some(l => l.id === s.id))];
+  if (defaultSignatureId) {
+    const dIdx = merged.findIndex(s => s.id === defaultSignatureId);
+    if (dIdx > 0) {
+      const [defSig] = merged.splice(dIdx, 1);
+      merged.unshift(defSig);
+    }
+  }
   savedSignatures = merged;
 
   if (!merged.length) {
@@ -629,20 +638,43 @@ async function loadSavedSignatures() {
     }
 
     const card = document.createElement('div');
-    card.className = 'sig-card';
+    const isDefault = sig.id === defaultSignatureId;
+    card.className = 'sig-card' + (isDefault ? ' is-default' : '');
     const indicatorText = currentLanguage === 'he' ? 'זמין במכשיר זה בלבד' : 'Local machine only';
     const localIndicator = sig.isLocalOnly ? `<span class="local-indicator" title="${indicatorText}">💻</span>` : '';
+    const starTitle = isDefault
+      ? (currentLanguage === 'he' ? 'בטל חתימת ברירת מחדל' : 'Remove default signature')
+      : (currentLanguage === 'he' ? 'הגדר כחתימת ברירת מחדל' : 'Set as default signature');
+    const defaultBadge = isDefault
+      ? `<span class="sig-default-badge">${currentLanguage === 'he' ? 'ברירת מחדל' : 'Default'}</span>`
+      : '';
     
     card.innerHTML = `
-      <div class="sig-card-img-wrapper"><img src="${imgData}" alt="${sig.name}"></div>
+      <div class="sig-card-img-wrapper">
+        <button class="sig-card-star${isDefault ? ' active' : ''}" data-id="${sig.id}" title="${starTitle}" type="button">${isDefault ? '★' : '☆'}</button>
+        ${defaultBadge}
+        <img src="${imgData}" alt="${sig.name}">
+      </div>
       <div class="sig-card-info">
         <span class="sig-card-name">${sig.name} ${localIndicator}</span>
-        <button class="sig-card-delete" data-id="${sig.id}">🗑️</button>
+        <button class="sig-card-delete" data-id="${sig.id}" type="button">🗑️</button>
       </div>`;
 
     card.onclick = e => {
-      if (e.target.classList.contains('sig-card-delete')) return;
+      if (e.target.closest('.sig-card-delete') || e.target.closest('.sig-card-star')) return;
       placeSignature(sig);
+    };
+
+    card.querySelector('.sig-card-star').onclick = async e => {
+      e.stopPropagation();
+      const nextDefault = sig.id === defaultSignatureId ? null : sig.id;
+      defaultSignatureId = nextDefault;
+      if (nextDefault) {
+        await chrome.storage.sync.set({ defaultSignatureId: nextDefault });
+      } else {
+        await chrome.storage.sync.remove(['defaultSignatureId']);
+      }
+      loadSavedSignatures();
     };
 
     card.querySelector('.sig-card-delete').onclick = async e => {
@@ -657,6 +689,10 @@ async function loadSavedSignatures() {
 
 async function deleteSig(id) {
   try {
+    if (defaultSignatureId === id) {
+      defaultSignatureId = null;
+      await chrome.storage.sync.remove(['defaultSignatureId']);
+    }
     // Delete from sync list & data
     const syncR = await chrome.storage.sync.get(['signature_list']);
     if (syncR.signature_list) {
@@ -1167,6 +1203,19 @@ async function renderPageStructure(p, idx) {
   overlay.id = `signature-overlay-${p.id}`;
   overlay.className = 'signature-overlay';
   overlay.dataset.pageId = p.id;
+  overlay.addEventListener('click', (e) => {
+    if (currentTool !== 'select') return;
+    if (e.target !== overlay) return;
+    const validSigs = savedSignatures.filter(s => s && s.imgData);
+    const chosen = (defaultSignatureId && validSigs.find(s => s.id === defaultSignatureId))
+      || (validSigs.length === 1 ? validSigs[0] : null);
+    if (!chosen) return;
+    const rect = overlay.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const rx = (e.clientX - rect.left) / rect.width;
+    const ry = (e.clientY - rect.top) / rect.height;
+    placeSignature(chosen, { pageId: p.id, rx, ry });
+  });
   renderArea.appendChild(overlay);
 
   pageContainer.appendChild(renderArea);
@@ -1274,11 +1323,12 @@ function getMostVisiblePage() {
 }
 
 // ==================== Signature Placement ====================
-function placeSignature(sig) {
+function placeSignature(sig, clickPos = null) {
   if (!pdfjsDoc) { alert(translations[currentLanguage].loadPdfFirst); return; }
 
-  const pageIndex = getMostVisiblePage();
-  const p = pagesStructure[pageIndex];
+  const p = clickPos?.pageId
+    ? pagesStructure.find(pg => pg.id === clickPos.pageId)
+    : pagesStructure[getMostVisiblePage()];
   if (!p) return;
 
   const overlay = document.getElementById(`signature-overlay-${p.id}`);
@@ -1289,14 +1339,23 @@ function placeSignature(sig) {
     const aspect = img.naturalWidth / img.naturalHeight;
     const defaultW = 130, defaultH = defaultW / aspect;
     const oW = overlay.clientWidth, oH = overlay.clientHeight;
+    const rw = defaultW / oW;
+    const rh = defaultH / oH;
+
+    let rx = ((oW - defaultW) / 2) / oW;
+    let ry = ((oH - defaultH) / 2) / oH;
+    if (clickPos && typeof clickPos.rx === 'number' && typeof clickPos.ry === 'number') {
+      rx = Math.max(0, Math.min(1 - rw, clickPos.rx - rw / 2));
+      ry = Math.max(0, Math.min(1 - rh, clickPos.ry - rh / 2));
+    }
 
     const inst = {
       id: "placed_" + Date.now() + "_" + Math.floor(Math.random()*1000),
       pageId: p.id,
-      rx: ((oW - defaultW) / 2) / oW,
-      ry: ((oH - defaultH) / 2) / oH,
-      rw: defaultW / oW,
-      rh: defaultH / oH,
+      rx,
+      ry,
+      rw,
+      rh,
       aspectRatio: aspect,
       rotation: 0,
       imgData: sig.imgData
