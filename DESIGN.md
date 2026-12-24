@@ -1,105 +1,103 @@
 # Design System & Interface Guidelines
 
-This document defines the design tokens, typography, responsive breakpoints, layout conventions, and touch ergonomics for **פשוט לחתום - Just Sign** (hybrid Flutter app and Chrome Extension).
+This document is the single source of truth for design tokens, typography, responsive layouts, components, and touch ergonomics across **FreeSign PDF — פשוט לחתום** (Flutter Mobile/Tablet App, Chrome Extension, and PWA).
 
-## 1. Color System (Themes)
+## 1. Visual Identity — Executive Ink & Paper
 
-Colors are managed via CSS variables under four semantic themes.
+The aesthetic reflects official contracts, fountain-pen ink, and clean paper: calm, crisp, flat `1px` borders, no purple/indigo AI gradients, no rainbow icon boxes, and no sparkle glyphs.
 
-### Light Theme (`.theme-light`)
-- **Background (Dark):** `#f8fafc` (Soft gray-blue)
-- **Background (Panel):** `#ffffff` (Pure white)
-- **Primary Text:** `#0f172a` (Slate 900)
-- **Secondary Text:** `#475569` (Slate 600)
-- **Border Color:** `#e2e8f0` (Slate 200)
-- **Input Background:** `#f1f5f9` (Slate 100)
-- **Accent Color:** `#4f46e5` (Indigo 600)
-- **Accent Hover:** `#4338ca` (Indigo 700)
-- **Success Color:** `#10b981` (Emerald)
-- **Error Color:** `#ef4444` (Rose)
+### Light Theme (Paper & Ink — Flutter `AppColors.light` / CSS `.theme-light`)
+- **Canvas Background (`--bg-dark`):** `#F7F8FA` (Soft neutral paper)
+- **Surface / Card (`--bg-panel`):** `#FFFFFF` (Pure white)
+- **Subtle Surface (`--bg-input`):** `#F1F3F5`
+- **Primary Text (`--text-primary`):** `#111827`
+- **Secondary Text (`--text-secondary`):** `#5B6472` (WCAG AA contrast > 5.5:1)
+- **Border (`--border-color`):** `#E2E6EC` (`1px`)
+- **Brand Primary (`--accent-color`):** `#1B3B6F` (Deep executive ink navy)
+- **Brand Primary Hover (`--accent-hover`):** `#142C54`
+- **Brand Primary Subtle:** `#EBF1FA`
+- **Success (`--success-color`):** `#0F766E` / Subtle `#ECFDF5`
+- **Danger (`--error-color`):** `#DC2626` / Subtle `#FEF2F2`
+- **PRO Badge (muted amber, hidden when Pro):** Text `#92400E` / Background `#FEF3C7`
 
-### Warm Theme (`.theme-warm`)
-- **Background (Dark):** `#fbfbf8` (Soft warm paper ivory)
-- **Background (Panel):** `#fcfcf9` (Warm white)
-- **Primary Text:** `#2e2a25` (Dark charcoal brown)
-- **Secondary Text:** `#5e5950` (Muted brown)
-- **Border Color:** `#e9e6dc` (Warm gray)
-- **Input Background:** `#f5f2ea` (Warm ivory)
-- **Accent Color:** `#b45309` (Amber 700)
-- **Accent Hover:** `#92400e` (Amber 800)
+### Dark Theme (Midnight Slate — Flutter `AppColors.dark` / CSS `.theme-dark`)
+- **Canvas Background (`--bg-dark`):** `#0B1120`
+- **Surface / Card (`--bg-panel`):** `#131C2E`
+- **Subtle Surface (`--bg-input`):** `#1C2840`
+- **Primary Text (`--text-primary`):** `#E5E7EB` (Off-white, glare-free)
+- **Secondary Text (`--text-secondary`):** `#94A3B8`
+- **Border (`--border-color`):** `#26344D` (`1px`)
+- **Brand Primary (`--accent-color`):** `#60A5FA`
+- **Brand Primary Hover (`--accent-hover`):** `#3B82F6`
+- **Brand Primary Subtle:** `#1E2F4D`
+- **Success (`--success-color`):** `#34D399` / Subtle `#064E3B`
+- **Danger (`--error-color`):** `#F87171` / Subtle `#450A0A`
+- **PRO Badge (hidden when Pro):** Text `#FCD34D` / Background `#422006`
 
-### Chalkboard Theme (`.theme-chalkboard`)
-- **Background (Dark):** `#1b2824` (Dark forest/slate chalkboard)
-- **Background (Panel):** `#0f1816` (Deep charcoal chalkboard)
-- **Primary Text:** `#e6f1ed` (Pastel green-white)
-- **Secondary Text:** `#b5c8c1` (Brightened muted chalk green - *WCAG 2.1 AA Compliant, contrast > 4.5:1*)
-- **Border Color:** `#2b3d38` (Border green)
-- **Input Background:** `#1b2824` (Chalkboard slate)
-- **Accent Color:** `#10b981` (Chalk mint green)
-- **Accent Hover:** `#059669` (Emerald green)
+> Dark Mode is **free for all users** with a quick toggle in the AppBar and Drawer.
 
-### Dark Theme (`.theme-dark`)
-- **Background (Dark):** `#0f172a` (Deep slate dark background)
-- **Background (Panel):** `#1e293b` (Dark slate panel)
-- **Primary Text:** `#f8fafc` (White)
-- **Secondary Text:** `#94a3b8` (Gray-blue slate)
-- **Border Color:** `#334155` (Slate border)
-- **Input Background:** `#0f172a` (Input slate)
-- **Accent Color:** `#38bdf8` (Sky blue)
-- **Accent Hover:** `#0ea5e9` (Light blue)
+### Legacy Web-Only Themes
+- **Warm Theme (`.theme-warm`)** and **Chalkboard Theme (`.theme-chalkboard`)** remain available in the Chrome Extension and PWA.
 
 ---
 
-## 2. Typography
+## 2. Typography & Spacing Scale
 
-We use modern typography optimized for readability and scanning.
-
-- **Primary Font Family:** `'Assistant', sans-serif` (Excellent Hebrew & Latin legibility).
+- **Primary Font Family:** `'Assistant'` — **bundled offline** in `assets/fonts/` (`400`, `500`, `600`, `700`). Zero network dependency or FOUT.
 - **Scale:**
-  - **Large Titles (`h1`):** `24px` / Semibold / tracking `-0.5px`
-  - **Section Titles (`h2`):** `18px` / Bold
-  - **Body Text:** `16px` / Regular (Never use body text < 16px to prevent zoom on focus and preserve accessibility).
-  - **Muted Labels:** `14px` / Semibold
+  - `headlineSmall`: `22px` / Bold (`700`) / tracking `-0.3px`
+  - `titleLarge`: `18px` / Bold (`700`)
+  - `titleMedium`: `16px` / SemiBold (`600`)
+  - `bodyLarge`: `16px` / Regular (`400`)
+  - `bodyMedium`: `14px` / Regular (`400`)
+  - `bodySmall`: `12px` / Medium (`500`)
+- **Tabular Numbers:** Always apply `FontFeature.tabularFigures()` on page indicators, dates, file sizes, percentages, and number pickers.
+- **Spacing Grid (4px base):** `4 / 8 / 12 / 16 / 20 / 24 / 32`.
 
 ---
 
-## 3. Responsive Breakpoints & Mobile Layout
+## 3. Radius Hierarchy (No Uniform Bubbles)
 
-To support the hybrid nature of the app (Chrome Extension, Mobile WebView, PWA), layout structures adapt automatically.
+- **Chips & Badges (`AppRadius.chip`):** `8px`
+- **Buttons & Inputs (`AppRadius.control`):** `12px`
+- **Cards (`AppRadius.card`):** `16px`
+- **Bottom Sheets (`AppRadius.sheet`):** `24px` (top corners only)
 
+Shadows are reserved **strictly for floating overlays** (editor floating toolbar, contextual signature toolbar). Static cards use flat `1px` borders.
+
+---
+
+## 4. Flutter Design System Implementation
+
+- **Tokens:** `lib/app_theme.dart` (`AppSpacing`, `AppRadius`, `AppColors` `ThemeExtension`, `AppTheme.lightTheme`, `AppTheme.darkTheme`).
+- **Shared Components:** `lib/ui_components.dart` (`ProBadge`, `AppBottomSheetShell`, `AppEmptyState`, `AppLoadingOverlay`, `AppDocumentCard`, `AppSectionHeader`, `AppToolTile`, `AppSkeletonCard`, `friendlyErrorMessage`).
+
+---
+
+## 5. Responsive Breakpoints & Navigation Architecture
+
+### Flutter App (3-Tab Adaptive Shell)
+| Viewport | Navigation Chrome | Content Width | Signatures / Tools Grid |
+| :--- | :--- | :--- | :--- |
+| **Mobile (`< 600px`)** | Bottom `NavigationBar` (Home · PDF Tools · Signatures) | Full width with `20px` padding | 2 columns (Tools: 1-col list) |
+| **Tablet (`600px–899px`)** | Side `NavigationRail` (compact labels) | Centered `maxWidth: 680px` | 3 columns (Tools: 2-col grid) |
+| **Wide (`>= 900px`)** | Extended `NavigationRail` | Centered `maxWidth: 680px` | 4 columns (Tools: 2-col grid) |
+
+- **Bottom Sheets & Paywall:** Centered with `maxWidth: 520px`, scrollable body, sticky primary CTA footer.
+- **Home Tab:** Single hero CTA ("Choose Document to Sign"), secondary Scan button, privacy trust note, and top **5** recent documents above the fold.
+- **Editor (`EditorScreen`):** Filename in AppBar, single PDF Tools entry in floating bottom bar, primary `"Done"` pill opening a single-archive-save export sheet (Share / Save to Downloads), `PopScope` unsaved guard, and auto-bake on tool switch (single Undo step; dragging/scaling/rotating adds zero Undo steps).
+
+### Chrome Extension & PWA
 | Device Viewport | Sidebar | Navigation Toolbar | Bottom Drawer |
-|-----------------|---------|--------------------|---------------|
+| :--- | :--- | :--- | :--- |
 | **Desktop / Tablet (`>= 768px`)** | Visible | Top Bar Navigation | Embedded |
 | **Mobile (`< 768px`)** | Hidden | 56px Bottom Navigation Bar | Slide-Up Drawer |
 
-### Bottom Navigation Toolbar (Mobile-first)
-- **Height:** `56px`
-- **Position:** Fixed bottom
-- **Actions:** Load Document, Signatures (Drawer toggle), Scan Stamp, Export Document.
-
-### Slide-Up Bottom Drawer
-- Holds saved signatures and stamps.
-- Employs a quick-swipe slide gesture to open/close.
-
 ---
 
-## 4. Touch Ergonomics & Gestures
+## 6. Touch Ergonomics, RTL & Accessibility
 
-Mobile interaction is critical for document signing. We enforce the following physical constraints:
-
-### Touch Targets
-- **Interactive Buttons:** Minimum height of `44px` (Apple/Android accessibility guidelines).
-- **Resize Handles (Stamps):** Enforce `44x44px` touch targets using transparent padding. The user sees a small `8x8px` handle circle, but the touch zone extends to `44x44px` to avoid missing targets.
-- **Rotate Handle (Stamps):** Positioned at the top of the selected stamp, utilizing a similar `44x44px` touch area.
-
-### Gestures & Collision Bounds
-- **Pinch-to-Zoom:** Allowed on the document canvas at any time.
-- **Active Stamp Dragging:** While dragging or resizing a signature/stamp, Pinch-to-Zoom is temporarily locked/suspended to prevent accidental page movement.
-- **Page Boundary Lock:** Stamps cannot be dragged out of the active PDF page viewport boundaries. Drag coordinates are clamped within the active page.
-- **Active Page Glow Highlight:** The active/under-drag page gets a subtle colored glow border to indicate where the stamp will land.
-
----
-
-## 5. Performance & Mobile Optimization
-
-- **Lazy Rendering:** To prevent Out-Of-Memory (OOM) crashes on low-end mobile devices, pages are rendered lazily via an `IntersectionObserver`. Pages only construct canvas render-loops when scrolling within `100px` of the viewport.
+- **Minimum Touch Targets:** `44×44px` on all interactive controls, including the editor signature resize handle (transparent `44×44px` hit box wrapping a crisp `16×16px` visual circle), delete buttons, toolbar buttons, and `BatchSignDialog` +/- pickers.
+- **Full RTL Support:** Use `isRtl(lang)` (`he`, `ar`, `fa`, `ur`, `yi`), `EdgeInsetsDirectional`, and `PositionedDirectional` across all screens.
+- **No Raw Exceptions in UI:** Surface translated messages via `friendlyErrorMessage()`; log technical details with `debugPrint`.
+- **Signature/Stamp Canvas:** Always pure white inside signature cards, draw pad, and stamp preview so dark ink remains 100% legible in Dark Mode.

@@ -2,17 +2,17 @@
    Stitch Theme Definitions (Semantic Colors)
    ------------------------------------------------------------ */
 .theme-light {
-  --bg-dark: #f8fafc;        /* Soft gray-blue background */
+  --bg-dark: #f7f8fa;        /* Soft paper neutral */
   --bg-panel: #ffffff;       /* Pure white */
-  --text-primary: #0f172a;   /* Slate 900 */
-  --text-secondary: #475569; /* Slate 600 */
-  --border-color: #e2e8f0;   /* Slate 200 */
-  --bg-input: #f1f5f9;       /* Slate 100 */
-  --accent-color: #4f46e5;   /* Indigo 600 */
-  --accent-hover: #4338ca;
-  --success-color: #10b981;  /* Emerald */
-  --error-color: #ef4444;    /* Rose */
-  --shadow-color: rgba(15, 23, 42, 0.08);
+  --text-primary: #111827;   /* Ink charcoal */
+  --text-secondary: #5b6472; /* Muted slate */
+  --border-color: #e2e6ec;   /* Crisp 1px border */
+  --bg-input: #f1f3f5;       /* Subtle surface */
+  --accent-color: #1b3b6f;   /* Executive ink navy */
+  --accent-hover: #142c54;
+  --success-color: #0f766e;  /* Deep teal */
+  --error-color: #dc2626;    /* Crimson */
+  --shadow-color: rgba(17, 24, 39, 0.08);
 }
 
 .theme-warm {
@@ -44,16 +44,16 @@
 }
 
 .theme-dark {
-  --bg-dark: #0f172a;        /* Deep slate dark background */
-  --bg-panel: #1e293b;       /* Dark slate panel */
-  --text-primary: #f8fafc;   /* White */
-  --text-secondary: #94a3b8; /* Gray-blue slate */
-  --border-color: #334155;   /* Slate border */
-  --bg-input: #0f172a;       /* Input slate */
-  --accent-color: #38bdf8;   /* Sky blue */
-  --accent-hover: #0ea5e9;
-  --success-color: #10b981;  
-  --error-color: #ef4444;    
+  --bg-dark: #0b1120;        /* Midnight slate */
+  --bg-panel: #131c2e;       /* Elevated dark panel */
+  --text-primary: #e5e7eb;   /* Off-white */
+  --text-secondary: #94a3b8; /* Slate secondary */
+  --border-color: #26344d;   /* Subtle dark border */
+  --bg-input: #1c2840;       /* Dark input surface */
+  --accent-color: #60a5fa;   /* Clear ink blue */
+  --accent-hover: #3b82f6;
+  --success-color: #34d399;
+  --error-color: #f87171;
   --shadow-color: rgba(0, 0, 0, 0.4);
 }
 
