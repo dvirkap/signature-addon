@@ -1163,7 +1163,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                     return AppDocumentCard(
                       leading: PdfThumbnailWidget(pdfFile: entry.file),
                       title: entry.displayName,
-                      subtitle: '${entry.dateStr} • ${entry.sizeStr}',
+                      subtitle: '\u200E${entry.dateStr}\u200E • \u200E${entry.sizeStr}\u200E',
                       trailing: Icon(Icons.chevron_right_rounded, size: 20, color: c.textSecondary),
                       onTap: () async {
                         try {
@@ -1302,7 +1302,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         AppSectionHeader(
-                          title: getStr('pdf_tools'),
+                          title: isHe ? 'כלים מתקדמים' : 'Advanced Tools',
                           trailing: ProBadge(isPro: isProUnlocked),
                         ),
                         const SizedBox(height: AppSpacing.md),
@@ -1731,10 +1731,10 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                               final isDark = currentMode == ThemeMode.dark;
                               return ListTile(
                                 leading: Icon(
-                                  isDark ? Icons.dark_mode_rounded : Icons.light_mode_rounded,
+                                  isDark ? Icons.dark_mode_rounded : Icons.dark_mode_outlined,
                                   color: c.brandPrimary,
                                 ),
-                                title: Text(isDark ? getStr('theme_dark') : getStr('theme_light')),
+                                title: Text(getStr('theme_dark')),
                                 trailing: Switch(
                                   value: isDark,
                                   onChanged: (val) async {
@@ -2190,59 +2190,50 @@ class _SignatureManagerBodyState extends State<_SignatureManagerBody> {
                         borderRadius: BorderRadius.circular(AppRadius.card),
                         border: Border.all(color: c.border, width: 1),
                       ),
-                      child: Stack(
+                      child: Column(
                         children: [
-                          Column(
-                            children: [
-                              Expanded(
-                                child: Container(
-                                  // Always white ink canvas so dark signatures stay 100% legible.
-                                  color: Colors.white,
-                                  padding: const EdgeInsets.all(12),
-                                  child: Center(
-                                    child: Image.file(file, fit: BoxFit.contain),
-                                  ),
-                                ),
+                          Expanded(
+                            child: Container(
+                              // Always white ink canvas so dark signatures stay 100% legible.
+                              color: Colors.white,
+                              padding: const EdgeInsets.all(12),
+                              child: Center(
+                                child: Image.file(file, fit: BoxFit.contain),
                               ),
-                              Divider(height: 1, color: c.border),
-                              Container(
-                                width: double.infinity,
-                                color: c.surfaceSubtle,
-                                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
-                                child: Text(
-                                  label,
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: c.textPrimary,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
+                            ),
                           ),
-                          PositionedDirectional(
-                            top: 0,
-                            end: 0,
-                            child: Semantics(
-                              label: getStr('delete_signature'),
-                              button: true,
-                              child: IconButton(
-                                icon: Container(
-                                  width: 28,
-                                  height: 28,
-                                  decoration: BoxDecoration(
-                                    color: c.danger.withValues(alpha: 0.92),
-                                    shape: BoxShape.circle,
+                          Divider(height: 1, color: c.border),
+                          Container(
+                            width: double.infinity,
+                            color: c.surfaceSubtle,
+                            padding: const EdgeInsetsDirectional.only(start: 10, end: 2),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    label,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: c.textPrimary,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                   ),
-                                  child: const Icon(Icons.delete_outline, size: 15, color: Colors.white),
                                 ),
-                                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-                                onPressed: () => _deleteSignature(file.path),
-                                tooltip: getStr('delete_signature'),
-                              ),
+                                Semantics(
+                                  label: getStr('delete_signature'),
+                                  button: true,
+                                  child: IconButton(
+                                    icon: Icon(Icons.delete_outline, size: 18, color: c.textSecondary),
+                                    constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+                                    padding: EdgeInsets.zero,
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: () => _deleteSignature(file.path),
+                                    tooltip: getStr('delete_signature'),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ],
@@ -3307,7 +3298,11 @@ class _EditorScreenState extends State<EditorScreen> {
                         color: color,
                         shape: BoxShape.circle,
                         border: Border.all(
-                          color: isSelected ? c.brandPrimary : c.border,
+                          color: isSelected
+                              ? c.brandPrimary
+                              : (Theme.of(context).brightness == Brightness.dark
+                                  ? Colors.white.withValues(alpha: 0.25)
+                                  : Colors.black.withValues(alpha: 0.14)),
                           width: isSelected ? 2.5 : 1,
                         ),
                       ),
@@ -3342,7 +3337,7 @@ class _EditorScreenState extends State<EditorScreen> {
             Row(
               children: [
                 Text(
-                  '${getStr('eraser_shape')}:',
+                  getStr('eraser_shape'),
                   style: TextStyle(color: c.textSecondary, fontSize: 12, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(width: 8),
@@ -3351,6 +3346,7 @@ class _EditorScreenState extends State<EditorScreen> {
                   selected: _eraserIsSquare,
                   onSelected: (val) => setState(() => _eraserIsSquare = true),
                   selectedColor: c.brandPrimary,
+                  checkmarkColor: c.onBrandPrimary,
                   backgroundColor: c.surfaceSubtle,
                   labelStyle: TextStyle(
                     color: _eraserIsSquare ? c.onBrandPrimary : c.textPrimary,
@@ -3364,6 +3360,7 @@ class _EditorScreenState extends State<EditorScreen> {
                   selected: !_eraserIsSquare,
                   onSelected: (val) => setState(() => _eraserIsSquare = false),
                   selectedColor: c.brandPrimary,
+                  checkmarkColor: c.onBrandPrimary,
                   backgroundColor: c.surfaceSubtle,
                   labelStyle: TextStyle(
                     color: !_eraserIsSquare ? c.onBrandPrimary : c.textPrimary,
@@ -4575,7 +4572,7 @@ class _EditorScreenState extends State<EditorScreen> {
             ListTile(
               leading: Icon(Icons.layers_rounded, color: c.brandPrimary),
               title: Text(getStr('batch_sign_title')),
-              subtitle: Text(isHe ? 'חתימה או ראשי תיבות על כל העמודים בלחיצה אחת' : 'Apply signature or initials across pages'),
+              subtitle: Text(isHe ? 'חתימה או ראשי תיבות בכל העמודים' : 'Apply signature or initials across pages'),
               onTap: () async {
                 Navigator.pop(sheetContext);
                 if (!isPro) {
@@ -4611,7 +4608,7 @@ class _EditorScreenState extends State<EditorScreen> {
             ListTile(
               leading: Icon(Icons.compress_rounded, color: c.brandPrimary),
               title: Text(getStr('pdf_compressor_title')),
-              subtitle: Text(isHe ? 'דחיסה והקטנת גודל הקובץ (יעד <2MB)' : 'Reduce file size with target presets'),
+              subtitle: Text(isHe ? 'דחיסה והקטנת גודל הקובץ (יעד מתחת ל-2MB)' : 'Reduce file size with target presets'),
               onTap: () async {
                 Navigator.pop(sheetContext);
                 if (!isPro) {
@@ -4935,6 +4932,9 @@ class _EditorScreenState extends State<EditorScreen> {
               widget.pdfName,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
+              textDirection: RegExp(r'[\u0590-\u05FF]').hasMatch(widget.pdfName)
+                  ? TextDirection.rtl
+                  : TextDirection.ltr,
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c.textPrimary),
             ),
             actions: [
@@ -6648,7 +6648,7 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
                                         return AppDocumentCard(
                                           leading: PdfThumbnailWidget(pdfFile: entry.file),
                                           title: entry.displayName,
-                                          subtitle: '${entry.dateStr} • ${entry.sizeStr}',
+                                          subtitle: '\u200E${entry.dateStr}\u200E • \u200E${entry.sizeStr}\u200E',
                                           trailing: Row(
                                             mainAxisSize: MainAxisSize.min,
                                             children: [
