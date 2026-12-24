@@ -4,8 +4,8 @@
   "description": "תוסף לחתימה מהירה ונוחה על קובצי PDF / Quick and easy PDF signing web app.",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#1a1a2e",
-  "theme_color": "#2c3e50",
+  "background_color": "#0B1120",
+  "theme_color": "#1B3B6F",
   "orientation": "any",
   "icons": [
     {
