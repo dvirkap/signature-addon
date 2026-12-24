@@ -32,6 +32,13 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- Deep link for AI assistants (e.g. Meta Muse) and local quick-sign workflows -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="freesign" />
+            </intent-filter>
             <!-- Intent filter to capture opening PDF, Word, and Excel files by MIME type -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

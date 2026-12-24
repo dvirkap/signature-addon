@@ -14,6 +14,7 @@ import java.io.InputStream
 class MainActivity : FlutterActivity() {
     private val CHANNEL = "com.freesignpdf.app/intent"
     private var intentData: Map<String, Any>? = null
+    private var methodChannel: MethodChannel? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -22,12 +23,19 @@ class MainActivity : FlutterActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleIntent(intent)
+        val pending = intentData
+        if (pending != null && methodChannel != null) {
+            intentData = null
+            methodChannel?.invokeMethod("onIncomingIntent", pending)
+        }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
+        methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
+        methodChannel?.setMethodCallHandler { call, result ->
             if (call.method == "getIncomingIntent") {
                 result.success(intentData)
                 // Consume the intent data so it doesn't open repeatedly
@@ -67,6 +75,12 @@ class MainActivity : FlutterActivity() {
         
         if (Intent.ACTION_VIEW == action) {
             val uri = intent.data ?: return
+            if (uri.scheme.equals("freesign", ignoreCase = true)) {
+                intentData = mapOf(
+                    "deepLinkUri" to uri.toString()
+                )
+                return
+            }
             val fileName = getFileName(uri) ?: "document.pdf"
             val file = copyUriToTempFile(uri, fileName) ?: return
             

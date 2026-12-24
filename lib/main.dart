@@ -27,6 +27,7 @@ import 'business_stamp_generator.dart';
 import 'batch_sign_dialog.dart';
 import 'pdf_tools_screens.dart';
 import 'office_conversion_service.dart';
+import 'deep_link_service.dart';
 
 final ValueNotifier<String> appLanguage = ValueNotifier('he');
 final ValueNotifier<ThemeMode> appThemeMode = ValueNotifier(ThemeMode.light);
@@ -643,6 +644,7 @@ class DashboardScreen extends StatefulWidget {
 }
 
 class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingObserver {
+  static const MethodChannel _intentChannel = MethodChannel('com.freesignpdf.app/intent');
   bool _isLoading = false;
   List<File> _recentFiles = [];
 
@@ -650,6 +652,11 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _intentChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onIncomingIntent' && call.arguments is Map) {
+        await _processIntentData(call.arguments as Map);
+      }
+    });
     _handleIncomingIntent();
     _loadRecentFiles();
   }
@@ -678,6 +685,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
 
   @override
   void dispose() {
+    _intentChannel.setMethodCallHandler(null);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -690,49 +698,65 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
   }
 
   Future<void> _handleIncomingIntent() async {
-    const channel = MethodChannel('com.freesignpdf.app/intent');
     try {
-      final Map? intentData = await channel.invokeMethod('getIncomingIntent');
+      final Map? intentData = await _intentChannel.invokeMethod('getIncomingIntent');
       if (intentData != null) {
-        if (intentData['filePath'] != null) {
-          final String path = intentData['filePath'];
-          final String name = intentData['fileName'] ?? 'document.pdf';
+        await _processIntentData(intentData);
+      }
+    } catch (e) {
+      debugPrint('Error intent: $e');
+    }
+  }
+
+  Future<void> _processIntentData(Map intentData) async {
+    try {
+      if (intentData['deepLinkUri'] != null) {
+        final String rawUri = intentData['deepLinkUri'].toString();
+        final uri = Uri.tryParse(rawUri);
+        if (uri != null) {
+          final request = AssistantSignRequest.fromUri(uri);
+          if (request != null && mounted) {
+            await _handleAssistantDeepLink(request);
+          }
+        }
+      } else if (intentData['filePath'] != null) {
+        final String path = intentData['filePath'];
+        final String name = intentData['fileName'] ?? 'document.pdf';
+        final file = File(path);
+        if (await file.exists()) {
+          final bytes = await file.readAsBytes();
+          await _processAndOpenDocument(bytes, name, filePath: path);
+        }
+      } else if (intentData['sharedImages'] != null) {
+        setState(() => _isLoading = true);
+        final List<dynamic> imagePaths = intentData['sharedImages'];
+        final List<Uint8List> imageBytesList = [];
+        for (final path in imagePaths) {
           final file = File(path);
           if (await file.exists()) {
-            final bytes = await file.readAsBytes();
-            await _processAndOpenDocument(bytes, name, filePath: path);
+            imageBytesList.add(await file.readAsBytes());
           }
-        } else if (intentData['sharedImages'] != null) {
-          setState(() => _isLoading = true);
-          final List<dynamic> imagePaths = intentData['sharedImages'];
-          final List<Uint8List> imageBytesList = [];
-          for (final path in imagePaths) {
-            final file = File(path);
-            if (await file.exists()) {
-              imageBytesList.add(await file.readAsBytes());
-            }
-          }
-          if (imageBytesList.isNotEmpty && mounted) {
-            final result = await Navigator.push<Uint8List>(
-              context,
-              MaterialPageRoute(
-                builder: (context) => PageEditorScreen(
-                  pdfBytes: Uint8List(0),
-                  isPro: IapService.instance.isPro.value,
-                  initialSharedImages: imageBytesList,
-                ),
+        }
+        if (imageBytesList.isNotEmpty && mounted) {
+          final result = await Navigator.push<Uint8List>(
+            context,
+            MaterialPageRoute(
+              builder: (context) => PageEditorScreen(
+                pdfBytes: Uint8List(0),
+                isPro: IapService.instance.isPro.value,
+                initialSharedImages: imageBytesList,
               ),
-            );
-            if (result != null) {
-              final timestamp = DateTime.now().millisecondsSinceEpoch;
-              final String docName = 'scan_$timestamp.pdf';
-              _openEditor(result, docName);
-            }
+            ),
+          );
+          if (result != null) {
+            final timestamp = DateTime.now().millisecondsSinceEpoch;
+            final String docName = 'scan_$timestamp.pdf';
+            _openEditor(result, docName);
           }
         }
       }
     } catch (e) {
-      debugPrint('Error intent: $e');
+      debugPrint('Error processing intent: $e');
     } finally {
       if (mounted) {
         setState(() => _isLoading = false);
@@ -740,7 +764,138 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
     }
   }
 
-  Future<void> _processAndOpenDocument(Uint8List bytes, String name, {String? filePath}) async {
+  Future<void> _handleAssistantDeepLink(AssistantSignRequest request) async {
+    final bool isHe = appLanguage.value == 'he';
+    final bool hasRemoteUrl = request.sourceUrl != null;
+
+    final String pageLabel = request.pageSpec == 'last'
+        ? (isHe ? 'עמוד אחרון' : 'Last page')
+        : request.pageSpec == 'all'
+            ? (isHe ? 'כל העמודים' : 'All pages')
+            : (isHe ? 'עמוד ${request.pageSpec}' : 'Page ${request.pageSpec}');
+
+    final bool? proceed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: isHe ? TextDirection.rtl : TextDirection.ltr,
+        child: AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Row(
+            children: [
+              const Icon(Icons.auto_awesome, color: Color(0xFF4F46E5)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  isHe
+                      ? 'בקשת חתימה מ-${request.sourceLabel}'
+                      : 'Sign Request from ${request.sourceLabel}',
+                  style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                isHe
+                    ? 'החתימה תתבצע מקומית במכשיר שלך בלבד ותידרש לחיצת אישור שלך לפני הטמעה.'
+                    : 'Signing runs 100% locally on your device and requires your final approval.',
+                style: TextStyle(fontSize: 13, color: Colors.grey[700]),
+              ),
+              const SizedBox(height: 12),
+              if (hasRemoteUrl) ...[
+                Text(
+                  isHe ? 'קובץ: ${request.fileName}' : 'File: ${request.fileName}',
+                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  isHe ? 'מקור: ${request.sourceHost}' : 'Source: ${request.sourceHost}',
+                  style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                ),
+                const SizedBox(height: 6),
+              ],
+              Text(
+                isHe ? 'יעד חתימה: $pageLabel' : 'Target: $pageLabel',
+                style: const TextStyle(fontSize: 13),
+              ),
+              if (request.resolveCaption() != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  isHe
+                      ? 'כיתוב/תאריך: ${request.resolveCaption()}'
+                      : 'Caption/Date: ${request.resolveCaption()}',
+                  style: const TextStyle(fontSize: 13),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(isHe ? 'ביטול' : 'Cancel'),
+            ),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF4F46E5),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              icon: Icon(hasRemoteUrl ? Icons.download_rounded : Icons.folder_open_rounded, size: 18),
+              label: Text(
+                hasRemoteUrl
+                    ? (isHe ? 'הורד והכן לחתימה' : 'Download & Prepare')
+                    : (isHe ? 'בחר קובץ מהמכשיר' : 'Pick Local File'),
+              ),
+              onPressed: () => Navigator.pop(ctx, true),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (proceed != true || !mounted) return;
+
+    if (hasRemoteUrl) {
+      setState(() => _isLoading = true);
+      try {
+        final downloaded = await DeepLinkService.downloadDocument(
+          request.sourceUrl!,
+          fallbackFileName: request.fileName,
+        );
+        if (mounted) {
+          await _processAndOpenDocument(
+            downloaded.bytes,
+            downloaded.fileName,
+            assistantRequest: request,
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(isHe ? 'שגיאה בטעינת המסמך: $e' : 'Failed to load document: $e'),
+              backgroundColor: Colors.red.shade700,
+              duration: const Duration(seconds: 5),
+            ),
+          );
+        }
+      } finally {
+        if (mounted) setState(() => _isLoading = false);
+      }
+    } else {
+      await _pickPdfFile(assistantRequest: request);
+    }
+  }
+
+  Future<void> _processAndOpenDocument(
+    Uint8List bytes,
+    String name, {
+    String? filePath,
+    AssistantSignRequest? assistantRequest,
+  }) async {
     if (OfficeConversionService.isOfficeFile(name)) {
       try {
         final pdfBytes = await OfficeConversionService.convertOfficeToPdf(
@@ -752,7 +907,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
           final dotIdx = name.lastIndexOf('.');
           final baseName = dotIdx != -1 ? name.substring(0, dotIdx) : name;
           final cleanPdfName = '$baseName.pdf';
-          _openEditor(pdfBytes, cleanPdfName, filePath: filePath);
+          _openEditor(pdfBytes, cleanPdfName, filePath: filePath, assistantRequest: assistantRequest);
         }
       } catch (e) {
         if (mounted) {
@@ -768,10 +923,10 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
       return;
     }
 
-    _openEditor(bytes, name, filePath: filePath);
+    _openEditor(bytes, name, filePath: filePath, assistantRequest: assistantRequest);
   }
 
-  Future<void> _pickPdfFile() async {
+  Future<void> _pickPdfFile({AssistantSignRequest? assistantRequest}) async {
     setState(() => _isLoading = true);
     try {
       final result = await FilePicker.platform.pickFiles(
@@ -792,7 +947,12 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
       if (result != null && result.files.single.path != null) {
         final file = File(result.files.single.path!);
         final bytes = await file.readAsBytes();
-        await _processAndOpenDocument(bytes, result.files.single.name, filePath: file.path);
+        await _processAndOpenDocument(
+          bytes,
+          result.files.single.name,
+          filePath: file.path,
+          assistantRequest: assistantRequest,
+        );
       }
     } catch (e) {
       if (mounted) {
@@ -1136,10 +1296,20 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
     );
   }
 
-  void _openEditor(Uint8List bytes, String name, {String? filePath}) {
+  void _openEditor(
+    Uint8List bytes,
+    String name, {
+    String? filePath,
+    AssistantSignRequest? assistantRequest,
+  }) {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (context) => EditorScreen(pdfBytes: bytes, pdfName: name, filePath: filePath),
+        builder: (context) => EditorScreen(
+          pdfBytes: bytes,
+          pdfName: name,
+          filePath: filePath,
+          assistantRequest: assistantRequest,
+        ),
       ),
     ).then((_) => _loadRecentFiles());
   }
@@ -1225,7 +1395,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    '${getStr('version')} 1.7.2',
+                    '${getStr('version')} 1.8.1',
                     style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.grey[600]),
                   ),
                   const SizedBox(height: 12),
@@ -1244,9 +1414,15 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                   ),
                   const SizedBox(height: 12),
                   _buildChangelogItem(
+                    '1.8.0',
+                    getStr('version_changelog_1_8_0'),
+                    isLatest: true,
+                  ),
+                  const SizedBox(height: 12),
+                  _buildChangelogItem(
                     '1.7.2',
                     getStr('version_changelog_1_7_2'),
-                    isLatest: true,
+                    isLatest: false,
                   ),
                   const SizedBox(height: 12),
                   _buildChangelogItem(
@@ -2230,12 +2406,14 @@ class EditorScreen extends StatefulWidget {
   final Uint8List pdfBytes;
   final String pdfName;
   final String? filePath;
+  final AssistantSignRequest? assistantRequest;
 
   const EditorScreen({
     super.key,
     required this.pdfBytes,
     required this.pdfName,
     this.filePath,
+    this.assistantRequest,
   });
 
   @override
@@ -2248,6 +2426,8 @@ class _EditorScreenState extends State<EditorScreen> {
   final GlobalKey _activeSignatureKey = GlobalKey();
 
   bool _isProcessing = false;
+  bool _hasAppliedAssistantRequest = false;
+  bool _showAssistantBanner = false;
 
   // Viewport tracking state for overlays (prevents lag/drift during scroll/zoom)
   int _currentPage = 1;
@@ -3364,6 +3544,108 @@ class _EditorScreenState extends State<EditorScreen> {
     });
   }
 
+  Future<void> _prepareAssistantQuickSign(AssistantSignRequest request, int totalPages) async {
+    final bool isHe = appLanguage.value == 'he';
+    final int targetPage = request.resolveTargetPage(totalPages);
+
+    if (targetPage != _currentPage) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _pdfViewerController.jumpToPage(targetPage);
+          setState(() => _currentPage = targetPage);
+        }
+      });
+    }
+
+    final savedSignatures = await SignatureStorage.getSignatures();
+    if (!mounted) return;
+
+    if (savedSignatures.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isHe
+                ? 'אין עדיין חתימה שמורה באפליקציה. צור חתימה אחת והיא תוצב אוטומטית בפעמים הבאות.'
+                : 'No saved signature found yet. Draw a signature once to enable quick-sign.',
+          ),
+          duration: const Duration(seconds: 5),
+        ),
+      );
+      return;
+    }
+
+    File chosenFile = savedSignatures.first;
+    final query = request.signatureQuery?.toLowerCase();
+    if (query != null && query.isNotEmpty) {
+      for (final file in savedSignatures) {
+        final labelHe = getSignatureLabel(file, 'he').toLowerCase();
+        final labelEn = getSignatureLabel(file, 'en').toLowerCase();
+        if (labelHe.contains(query) || labelEn.contains(query)) {
+          chosenFile = file;
+          break;
+        }
+      }
+    }
+
+    final bytes = await chosenFile.readAsBytes();
+    if (!mounted) return;
+
+    // Wait briefly so jumpToPage & viewport metrics settle before positioning overlay
+    await Future.delayed(const Duration(milliseconds: 250));
+    if (!mounted) return;
+
+    await _loadSignatureFromBytes(
+      bytes,
+      defaultLabel: request.resolveCaption(),
+      initialRx: request.rx,
+      initialRy: request.ry,
+      initialRw: request.rw,
+    );
+
+    if (mounted) {
+      setState(() => _showAssistantBanner = true);
+    }
+  }
+
+  Future<void> _approveAssistantQuickSign() async {
+    final request = widget.assistantRequest;
+    if (request != null && request.isBatchAllPages && _signatureBytes != null) {
+      Uint8List bytesToBake = _signatureBytes!;
+      if (_signatureCaption != null && _signatureCaption!.isNotEmpty) {
+        bytesToBake = await _combineSignatureAndCaption(_signatureBytes!, _signatureCaption!);
+      }
+
+      BatchPlacementCorner corner = BatchPlacementCorner.bottomLeft;
+      if (request.ry < 0.5) {
+        corner = request.rx >= 0.5 ? BatchPlacementCorner.topRight : BatchPlacementCorner.topLeft;
+      } else if ((request.rx - 0.5).abs() < 0.15) {
+        corner = BatchPlacementCorner.bottomCenter;
+      } else if (request.rx >= 0.5) {
+        corner = BatchPlacementCorner.bottomRight;
+      }
+
+      final config = BatchSignConfig(
+        signatureBytes: bytesToBake,
+        corner: corner,
+        pageRule: BatchPageRule.allPages,
+        totalPages: _pdfPageSizes.isNotEmpty ? _pdfPageSizes.length : 1,
+        relativeWidth: _overlayRw.clamp(0.10, 0.40),
+      );
+      await _applyBatchSigning(config);
+      if (mounted) {
+        setState(() {
+          _signatureBytes = null;
+          _signatureImage = null;
+          _signatureCaption = null;
+          _showAssistantBanner = false;
+        });
+      }
+      return;
+    }
+
+    await _confirmActiveSignaturePlacement();
+  }
+
   Future<void> _drawSignature() async {
     final processed = await Navigator.push<Uint8List>(
       context,
@@ -3605,6 +3887,7 @@ class _EditorScreenState extends State<EditorScreen> {
         _signatureBytes = null;
         _signatureImage = null;
         _signatureCaption = null;
+        _showAssistantBanner = false;
       });
     } catch (e) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -4713,6 +4996,14 @@ class _EditorScreenState extends State<EditorScreen> {
                                 _pdfPageRotations = rotations;
                                 _zoomLevel = 1.0;
                               });
+
+                              if (widget.assistantRequest != null && !_hasAppliedAssistantRequest) {
+                                _hasAppliedAssistantRequest = true;
+                                _prepareAssistantQuickSign(
+                                  widget.assistantRequest!,
+                                  details.document.pages.count,
+                                );
+                              }
                             },
                             onZoomLevelChanged: (PdfZoomDetails details) {
                               _zoomLevel = details.newZoomLevel;
@@ -5100,6 +5391,96 @@ class _EditorScreenState extends State<EditorScreen> {
                           .replaceAll('{current}', '$_currentPage')
                           .replaceAll('{total}', '${_pdfPageSizes.length}'),
                       style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w500),
+                    ),
+                  ),
+                ),
+
+              // Assistant Quick-Sign Approval Banner (Deep Link from Muse / External)
+              if (_showAssistantBanner && widget.assistantRequest != null && _signatureBytes != null)
+                Positioned(
+                  top: 12,
+                  left: 14,
+                  right: 14,
+                  child: Directionality(
+                    textDirection: appLanguage.value == 'he' ? TextDirection.rtl : TextDirection.ltr,
+                    child: Material(
+                      elevation: 6,
+                      borderRadius: BorderRadius.circular(16),
+                      color: const Color(0xFF1E1B4B),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                const Icon(Icons.auto_awesome, color: Color(0xFFA5B4FC), size: 18),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    appLanguage.value == 'he'
+                                        ? 'מוכן לחתימה (${widget.assistantRequest!.sourceLabel}) • ניתן להזיז ולשנות גודל'
+                                        : 'Ready to sign (${widget.assistantRequest!.sourceLabel}) • Drag to adjust',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                                InkWell(
+                                  onTap: () => setState(() => _showAssistantBanner = false),
+                                  child: const Icon(Icons.close, color: Colors.white70, size: 18),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: ElevatedButton.icon(
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: const Color(0xFF10B981),
+                                      foregroundColor: Colors.white,
+                                      padding: const EdgeInsets.symmetric(vertical: 8),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                    ),
+                                    icon: const Icon(Icons.check_circle_outline, size: 18),
+                                    label: Text(
+                                      widget.assistantRequest!.isBatchAllPages
+                                          ? (appLanguage.value == 'he' ? 'אשר וחתום בכל העמודים' : 'Sign All Pages')
+                                          : (appLanguage.value == 'he' ? 'אשר וחתום' : 'Approve & Sign'),
+                                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+                                    ),
+                                    onPressed: _approveAssistantQuickSign,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                ElevatedButton.icon(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF6366F1),
+                                    foregroundColor: Colors.white,
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                  ),
+                                  icon: const Icon(Icons.share_rounded, size: 16),
+                                  label: Text(
+                                    appLanguage.value == 'he' ? 'חתום ושתף' : 'Sign & Share',
+                                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+                                  ),
+                                  onPressed: () async {
+                                    if (widget.assistantRequest!.isBatchAllPages) {
+                                      await _approveAssistantQuickSign();
+                                    }
+                                    await _saveAndShare();
+                                  },
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ),
