@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="pick_document"
+        android:enabled="true"
+        android:icon="@mipmap/launcher_icon"
+        android:shortcutShortLabel="@string/shortcut_pick_short"
+        android:shortcutLongLabel="@string/shortcut_pick_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.freesignpdf.app"
+            android:targetClass="com.freesignpdf.app.MainActivity"
+            android:data="freesign://action?target=pick" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="scan_document"
+        android:enabled="true"
+        android:icon="@mipmap/launcher_icon"
+        android:shortcutShortLabel="@string/shortcut_scan_short"
+        android:shortcutLongLabel="@string/shortcut_scan_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.freesignpdf.app"
+            android:targetClass="com.freesignpdf.app.MainActivity"
+            android:data="freesign://action?target=scan" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="manage_signatures"
+        android:enabled="true"
+        android:icon="@mipmap/launcher_icon"
+        android:shortcutShortLabel="@string/shortcut_sigs_short"
+        android:shortcutLongLabel="@string/shortcut_sigs_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.freesignpdf.app"
+            android:targetClass="com.freesignpdf.app.MainActivity"
+            android:data="freesign://action?target=signatures" />
+    </shortcut>
+</shortcuts>

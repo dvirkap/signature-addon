@@ -42,6 +42,11 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
 
+            <!-- Static app shortcuts (launcher long-press & system assistant entry points) -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+
             <!-- Deep link for AI assistants and local quick-sign workflows -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

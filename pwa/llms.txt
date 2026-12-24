@@ -1,0 +1,42 @@
+# FreeSign PDF (פשוט לחתום)
+
+> 100% local, privacy-first PDF, Office, and image signing for Android, Chrome Extension, and PWA. Documents stay on the user's device and are never uploaded to third-party signing servers.
+
+## Core Safety Rule (Mandatory Human Approval)
+- **Never** finalize or permanently bake a signature silently without explicit human review.
+- Always open the visible editor with a **floating signature overlay** so the human user can inspect, reposition, resize, rotate, and explicitly tap the **green checkmark (`confirm_bake_signature_btn`)** to confirm.
+
+## Supported Formats
+- Documents: `pdf`, `docx`, `doc`, `xlsx`, `xls`, `pptx`, `ppt`, `rtf`, `odt`, `ods`
+- Images (converted to PDF locally): `jpg`, `jpeg`, `png`, `webp`
+
+## Android Agent Integration
+
+### 1. Deep Links (`freesign://`)
+- Quick-sign preparation:
+  `freesign://sign?url=<https-url>&name=<file.pdf>&page=<last|all|1>&pos=<bottom-left|bottom-right|bottom-center|top-left|top-right|center>&sig=<label>&date=<true|false>&caption=<text>`
+  - Only `https://` remote URLs are accepted; insecure `http://` URLs are rejected.
+  - Default position for RTL documents is `bottom-left`.
+  - When no `sig` query is supplied, FreeSign PDF prefers the user's starred default signature.
+- Quick actions (also exposed via Android App Shortcuts in `res/xml/shortcuts.xml`):
+  - `freesign://action?target=pick` — open file picker (PDF / Office / Image).
+  - `freesign://action?target=scan` — launch camera document scanner.
+  - `freesign://action?target=signatures` — open signature & default-star manager tab.
+
+### 2. Intents & Round-Trip Saving
+- Accepts `ACTION_EDIT` (`application/pdf`), `ACTION_VIEW` (PDF/Office/images), `ACTION_SEND` (including `application/octet-stream`), and `ACTION_SEND_MULTIPLE` (merges multiple shared PDFs automatically).
+- Export sheet (`finish_export_btn`) offers context-aware **Save Back to Original File** (when provider grants write access), **Send Back to Source App**, **Share**, **Save to Downloads (MediaStore)**, and **Save to Folder / Cloud (`ACTION_CREATE_DOCUMENT`)**.
+
+### 3. Accessibility / UI Automation Semantics
+Key Flutter `Semantics` identifiers:
+- `pick_document_cta` — Home primary button to pick a document.
+- `scan_document_cta` — Home camera scanner button.
+- `pdf_page_canvas` — Editor PDF surface (tap to place the starred default signature or move an active floating overlay).
+- `confirm_bake_signature_btn` — Green checkmark button to confirm and bake the floating signature.
+- `finish_export_btn` — Top-bar Done pill opening the save/share/save-back sheet.
+
+## Chrome Extension (`v1.3.0`) & PWA
+- Keyboard shortcut: **`Alt+Shift+S`** to sign the document in the active tab.
+- Supports direct PDFs, embedded PDFs (`<embed>`/`<iframe>`), right-click links/images, recent Chrome downloads, drag-and-drop, and clipboard paste (`Ctrl+V`).
+- Supports starring a default signature (`defaultSignatureId` in `chrome.storage.sync`) and clicking directly on the PDF page to place it.
+- Supports File System Access API **Save As / Save Back** directly to local files or synced cloud folders (Google Drive / OneDrive).

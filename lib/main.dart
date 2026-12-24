@@ -716,6 +716,19 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
         final String rawUri = intentData['deepLinkUri'].toString();
         final uri = Uri.tryParse(rawUri);
         if (uri != null) {
+          if (uri.scheme.toLowerCase() == 'freesign' && uri.host.toLowerCase() == 'action') {
+            final target = (uri.queryParameters['target'] ?? '').trim().toLowerCase();
+            if (mounted) {
+              if (target == 'pick') {
+                await _pickPdfFile();
+              } else if (target == 'scan') {
+                await _scanNewDocument();
+              } else if (target == 'signatures') {
+                setState(() => _currentTab = 2);
+              }
+            }
+            return;
+          }
           final request = AssistantSignRequest.fromUri(uri);
           if (request != null && mounted) {
             await _handleAssistantDeepLink(request);
@@ -1175,66 +1188,74 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               // Primary Hero CTA Card (Single clear focal point)
-              Material(
-                color: c.brandPrimary,
-                borderRadius: BorderRadius.circular(AppRadius.card),
-                child: InkWell(
-                  onTap: _pickPdfFile,
+              Semantics(
+                identifier: 'pick_document_cta',
+                button: true,
+                child: Material(
+                  color: c.brandPrimary,
                   borderRadius: BorderRadius.circular(AppRadius.card),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 22),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 48,
-                          height: 48,
-                          decoration: BoxDecoration(
-                            color: c.onBrandPrimary.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(AppRadius.control),
+                  child: InkWell(
+                    onTap: _pickPdfFile,
+                    borderRadius: BorderRadius.circular(AppRadius.card),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 22),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              color: c.onBrandPrimary.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(AppRadius.control),
+                            ),
+                            child: Icon(Icons.picture_as_pdf_rounded, color: c.onBrandPrimary, size: 26),
                           ),
-                          child: Icon(Icons.picture_as_pdf_rounded, color: c.onBrandPrimary, size: 26),
-                        ),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                getStr('pick_pdf'),
-                                style: TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w700,
-                                  color: c.onBrandPrimary,
+                          const SizedBox(width: 16),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  getStr('pick_pdf'),
+                                  style: TextStyle(
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w700,
+                                    color: c.onBrandPrimary,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(height: 3),
-                              Text(
-                                getStr('pick_doc_subtitle'),
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  color: c.onBrandPrimary.withValues(alpha: 0.8),
+                                const SizedBox(height: 3),
+                                Text(
+                                  getStr('pick_doc_subtitle'),
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: c.onBrandPrimary.withValues(alpha: 0.8),
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ),
-                        Icon(Icons.arrow_forward_rounded, color: c.onBrandPrimary, size: 22),
-                      ],
+                          Icon(Icons.arrow_forward_rounded, color: c.onBrandPrimary, size: 22),
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
               const SizedBox(height: AppSpacing.md),
               // Secondary Action: Camera Scan
-              OutlinedButton.icon(
-                onPressed: _scanNewDocument,
-                icon: const Icon(Icons.document_scanner_outlined, size: 20),
-                label: Text(getStr('scan_new_document')),
-                style: OutlinedButton.styleFrom(
-                  backgroundColor: c.surface,
-                  foregroundColor: c.textPrimary,
-                  side: BorderSide(color: c.border, width: 1),
-                  minimumSize: const Size(double.infinity, 50),
+              Semantics(
+                identifier: 'scan_document_cta',
+                button: true,
+                child: OutlinedButton.icon(
+                  onPressed: _scanNewDocument,
+                  icon: const Icon(Icons.document_scanner_outlined, size: 20),
+                  label: Text(getStr('scan_new_document')),
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: c.surface,
+                    foregroundColor: c.textPrimary,
+                    side: BorderSide(color: c.border, width: 1),
+                    minimumSize: const Size(double.infinity, 50),
+                  ),
                 ),
               ),
               const SizedBox(height: AppSpacing.md),
@@ -5450,21 +5471,26 @@ class _EditorScreenState extends State<EditorScreen> {
               Padding(
                 padding: const EdgeInsetsDirectional.only(end: 10, start: 4),
                 child: Center(
-                  child: FilledButton(
-                    onPressed: _isProcessing ? null : _openFinishExportSheet,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: c.brandPrimary,
-                      foregroundColor: c.onBrandPrimary,
-                      minimumSize: const Size(0, 36),
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-                      textStyle: const TextStyle(
-                        fontFamily: AppTheme.fontFamily,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
+                  child: Semantics(
+                    identifier: 'finish_export_btn',
+                    hint: getStr('a11y_finish_export_hint'),
+                    button: true,
+                    child: FilledButton(
+                      onPressed: _isProcessing ? null : _openFinishExportSheet,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: c.brandPrimary,
+                        foregroundColor: c.onBrandPrimary,
+                        minimumSize: const Size(0, 36),
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                        textStyle: const TextStyle(
+                          fontFamily: AppTheme.fontFamily,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
+                      child: Text(getStr('finish')),
                     ),
-                    child: Text(getStr('finish')),
                   ),
                 ),
               ),
@@ -5489,9 +5515,21 @@ class _EditorScreenState extends State<EditorScreen> {
                         // Bottom padding ensures the floating toolbar doesn't
                         // cover the last page content when scrolled to the end
                         padding: const EdgeInsets.only(bottom: 100),
-                        child: Directionality(
-                          textDirection: TextDirection.ltr,
-                          child: SfPdfViewer.memory(
+                        child: Semantics(
+                          identifier: 'pdf_page_canvas',
+                          label: _pdfPageSizes.isNotEmpty
+                              ? getStr('page_indicator')
+                                  .replaceAll('{current}', '$_currentPage')
+                                  .replaceAll('{total}', '${_pdfPageSizes.length}')
+                              : widget.pdfName,
+                          hint: _activeTool == EditTool.signature
+                              ? (_signatureBytes == null
+                                  ? getStr('a11y_canvas_tap_place_hint')
+                                  : getStr('a11y_canvas_move_hint'))
+                              : null,
+                          child: Directionality(
+                            textDirection: TextDirection.ltr,
+                            child: SfPdfViewer.memory(
                             currentPdfBytes,
                             key: ValueKey('pdf_viewer_$_pdfUpdateCounter'),
                             controller: _pdfViewerController,
@@ -5597,6 +5635,7 @@ class _EditorScreenState extends State<EditorScreen> {
                             },
                           ),
                         ),
+                      ),
                       ),
                     );
                   },
@@ -5945,11 +5984,16 @@ class _EditorScreenState extends State<EditorScreen> {
                           },
                         ),
                         Container(height: 18, width: 1, color: c.border),
-                        IconButton(
-                          icon: Icon(Icons.check_rounded, color: c.success, size: 22),
-                          constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-                          tooltip: getStr('save'),
-                          onPressed: _confirmActiveSignaturePlacement,
+                        Semantics(
+                          identifier: 'confirm_bake_signature_btn',
+                          label: getStr('a11y_confirm_bake_signature'),
+                          button: true,
+                          child: IconButton(
+                            icon: Icon(Icons.check_rounded, color: c.success, size: 22),
+                            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                            tooltip: getStr('a11y_confirm_bake_signature'),
+                            onPressed: _confirmActiveSignaturePlacement,
+                          ),
                         ),
                       ],
                     ),

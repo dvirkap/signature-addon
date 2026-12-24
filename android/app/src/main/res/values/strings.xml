@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">FreeSign PDF</string>
+    <string name="shortcut_pick_short">חתום על מסמך</string>
+    <string name="shortcut_pick_long">בחר קובץ PDF, Word, Excel או תמונה לחתימה</string>
+    <string name="shortcut_scan_short">סרוק וחתום</string>
+    <string name="shortcut_scan_long">סרוק מסמך חדש במצלמה לחתימה</string>
+    <string name="shortcut_sigs_short">חתימות שמורות</string>
+    <string name="shortcut_sigs_long">ניהול חתימות וחותמות ובחירת ברירת מחדל</string>
 </resources>

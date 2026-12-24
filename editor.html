@@ -61,11 +61,11 @@
         <button id="zoom-in-btn" class="zoom-btn" title="זום אין" type="button">➕</button>
       </div>
 
-      <button id="download-pdf" class="btn btn-success" style="display: none;" data-i18n="saveDownloadPdf">💾 שמור והורד PDF</button>
-      <button id="save-as-pdf" class="btn btn-outline" style="display: none;" title="שמור חזרה לקובץ המקורי או בחר תיקייה / ענן">📁 שמור בשם / חזרה</button>
-      <button id="share-pdf" class="btn btn-outline" style="display: none;" title="שתף מסמך חתום">📤 שתף</button>
+      <button id="download-pdf" class="btn btn-success" style="display: none;" data-i18n="saveDownloadPdf" aria-label="שמור והורד מסמך PDF חתום">💾 שמור והורד PDF</button>
+      <button id="save-as-pdf" class="btn btn-outline" style="display: none;" title="שמור חזרה לקובץ המקורי או בחר תיקייה / ענן" aria-label="שמור חזרה לקובץ המקורי או בחר תיקייה">📁 שמור בשם / חזרה</button>
+      <button id="share-pdf" class="btn btn-outline" style="display: none;" title="שתף מסמך חתום" aria-label="שתף מסמך חתום">📤 שתף</button>
 
-      <label class="btn btn-outline" id="load-file-label">
+      <label class="btn btn-outline" id="load-file-label" aria-label="טען קובץ PDF, Word, Excel או תמונה לחתימה">
         <span data-i18n="loadPdf">📂 טען מסמך</span>
         <input type="file" id="pdf-file-input" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,.webp,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,image/*" style="display: none;">
       </label>
@@ -82,7 +82,7 @@
       </div>
 
       <!-- Scroll container for multiple pages -->
-      <div id="pages-container" class="pages-container" style="display: none;">
+      <div id="pages-container" class="pages-container" style="display: none;" role="region" aria-label="אזור עמודי המסמך — לחץ על מיקום להצבת חתימת ברירת המחדל">
         <!-- Dynamic page elements will be injected here -->
       </div>
     </section>
