@@ -10,6 +10,11 @@ class IapService {
 
   static const String proProductId = 'just_sign_pro_upgrade';
 
+  /// Set to `true` for Closed Testing builds so every tester who opens the app
+  /// automatically receives permanent Pro access persisted in `app_settings.json`.
+  /// Flip to `false` when releasing to public Production — existing testers keep Pro forever.
+  static const bool grantEarlyTesterPro = false;
+
   final InAppPurchase _iap = InAppPurchase.instance;
   StreamSubscription<List<PurchaseDetails>>? _subscription;
 
@@ -20,12 +25,22 @@ class IapService {
 
   // Initialize IAP status and start listening to Google Play purchase stream
   Future<void> initialize() async {
-    // 1. Load cached Pro status from local storage
+    // 1. Load cached Pro status from local storage (and grant early-tester lifetime Pro when enabled)
     try {
       final settings = await AppSettings.readSettings();
-      isPro.value = settings['is_pro'] ?? false;
-      debugPrint('IAP: Loaded cached Pro status: ${isPro.value}');
+      bool unlocked = (settings['is_pro'] == true) || (settings['early_tester_pro'] == true);
+      if (grantEarlyTesterPro && !unlocked) {
+        unlocked = true;
+        await AppSettings.writeSetting('is_pro', true);
+        await AppSettings.writeSetting('early_tester_pro', true);
+        debugPrint('IAP: Early-tester lifetime Pro granted and persisted.');
+      }
+      isPro.value = unlocked;
+      debugPrint('IAP: Loaded Pro status: ${isPro.value}');
     } catch (e) {
+      if (grantEarlyTesterPro) {
+        isPro.value = true;
+      }
       debugPrint('IAP: Error reading cached settings: $e');
     }
 
