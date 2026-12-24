@@ -28,6 +28,7 @@ import 'batch_sign_dialog.dart';
 import 'pdf_tools_screens.dart';
 import 'office_conversion_service.dart';
 import 'deep_link_service.dart';
+import 'default_signature_helper.dart';
 import 'incoming_document_context.dart';
 import 'app_theme.dart';
 import 'ui_components.dart';
@@ -37,6 +38,7 @@ const String kAppVersion = '1.8.1';
 final ValueNotifier<String> appLanguage = ValueNotifier('he');
 final ValueNotifier<ThemeMode> appThemeMode = ValueNotifier(ThemeMode.light);
 final ValueNotifier<int> signaturesRevision = ValueNotifier<int>(0);
+final ValueNotifier<String?> defaultSignatureName = ValueNotifier<String?>(null);
 final ValueNotifier<int> archiveRevision = ValueNotifier<int>(0);
 
 String getStr(String key) {
@@ -95,6 +97,30 @@ class AppSettings {
   static Future<String> getPrintedName() async {
     final settings = await readSettings();
     return settings['printed_name'] ?? '';
+  }
+
+  static Future<String?> getDefaultSignatureName() async {
+    final settings = await readSettings();
+    final raw = settings['default_signature_filename'];
+    if (raw is String && raw.isNotEmpty) return raw;
+    return null;
+  }
+
+  static Future<void> setDefaultSignatureName(String? fileName) async {
+    final normalized = (fileName == null || fileName.isEmpty) ? null : fileName;
+    defaultSignatureName.value = normalized;
+    try {
+      final file = await _settingsFile;
+      final settings = await readSettings();
+      if (normalized == null) {
+        settings.remove('default_signature_filename');
+      } else {
+        settings['default_signature_filename'] = normalized;
+      }
+      await file.writeAsString(json.encode(settings));
+    } catch (e) {
+      debugPrint('Error writing default signature setting: $e');
+    }
   }
 }
 
@@ -252,6 +278,7 @@ class _MyAppState extends State<MyApp> {
     final theme = await AppSettings.getThemeMode();
     // Decision 7A: Dark mode is free for all users.
     appThemeMode.value = theme == 'dark' ? ThemeMode.dark : ThemeMode.light;
+    defaultSignatureName.value = await AppSettings.getDefaultSignatureName();
   }
 
   @override
@@ -452,6 +479,9 @@ class SignatureStorage {
       final file = File(path);
       if (await file.exists()) {
         await file.delete();
+        if (defaultSignatureName.value == signatureBasename(path)) {
+          await AppSettings.setDefaultSignatureName(null);
+        }
         signaturesRevision.value++;
       }
     } catch (e) {
@@ -2095,13 +2125,19 @@ class _SignatureManagerBodyState extends State<_SignatureManagerBody> {
   void initState() {
     super.initState();
     signaturesRevision.addListener(_onSignaturesChanged);
+    defaultSignatureName.addListener(_onDefaultSignatureChanged);
     _loadSignatures();
   }
 
   @override
   void dispose() {
     signaturesRevision.removeListener(_onSignaturesChanged);
+    defaultSignatureName.removeListener(_onDefaultSignatureChanged);
     super.dispose();
+  }
+
+  void _onDefaultSignatureChanged() {
+    if (mounted) setState(() {});
   }
 
   void _onSignaturesChanged() {
@@ -2282,6 +2318,10 @@ class _SignatureManagerBodyState extends State<_SignatureManagerBody> {
                 final crossAxisCount = constraints.maxWidth >= 900
                     ? 4
                     : (constraints.maxWidth >= 600 ? 3 : 2);
+                final orderedSignatures = sortSignaturesWithDefaultFirst(
+                  _signatures,
+                  defaultSignatureName.value,
+                );
                 return GridView.builder(
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -2290,27 +2330,48 @@ class _SignatureManagerBodyState extends State<_SignatureManagerBody> {
                     mainAxisSpacing: 12,
                     childAspectRatio: 1.0,
                   ),
-                  itemCount: _signatures.length,
+                  itemCount: orderedSignatures.length,
                   itemBuilder: (context, index) {
-                    final file = _signatures[index];
+                    final file = orderedSignatures[index];
                     final label = getSignatureLabel(file, appLanguage.value);
+                    final baseName = signatureBasename(file.path);
+                    final isDefault = defaultSignatureName.value == baseName;
                     return Container(
                       clipBehavior: Clip.antiAlias,
                       decoration: BoxDecoration(
                         color: c.surface,
                         borderRadius: BorderRadius.circular(AppRadius.card),
-                        border: Border.all(color: c.border, width: 1),
+                        border: Border.all(
+                          color: isDefault ? c.proText.withValues(alpha: 0.65) : c.border,
+                          width: isDefault ? 1.5 : 1,
+                        ),
                       ),
                       child: Column(
                         children: [
                           Expanded(
-                            child: Container(
-                              // Always white ink canvas so dark signatures stay 100% legible.
-                              color: Colors.white,
-                              padding: const EdgeInsets.all(12),
-                              child: Center(
-                                child: Image.file(file, fit: BoxFit.contain),
-                              ),
+                            child: Stack(
+                              children: [
+                                Positioned.fill(
+                                  child: Container(
+                                    // Always white ink canvas so dark signatures stay 100% legible.
+                                    color: Colors.white,
+                                    padding: const EdgeInsets.fromLTRB(12, 34, 12, 12),
+                                    child: Center(
+                                      child: Image.file(file, fit: BoxFit.contain),
+                                    ),
+                                  ),
+                                ),
+                                PositionedDirectional(
+                                  top: 0,
+                                  start: 0,
+                                  child: _buildDefaultStarToggle(
+                                    context: context,
+                                    fileName: baseName,
+                                    isDefault: isDefault,
+                                    showLabelWhenDefault: true,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                           Divider(height: 1, color: c.border),
@@ -3706,6 +3767,12 @@ class _EditorScreenState extends State<EditorScreen> {
   ui.Image? _signatureImage;
   String? _signatureCaption;
 
+  // Default signature & tap-to-place state
+  bool _isLoadingTapSignature = false;
+  bool _hasDismissedTapHint = false;
+  bool _hasTapPlaceSignature = false;
+  String? _cachedDefaultSigName;
+  Uint8List? _cachedDefaultSigBytes;
 
   // Page-relative values for active signature
   double _overlayRx = 0.5; // center X (0.0 to 1.0)
@@ -3725,6 +3792,9 @@ class _EditorScreenState extends State<EditorScreen> {
     super.initState();
     _currentPdfBytes = widget.pdfBytes;
     _currentSessionSignedPath = widget.filePath;
+    defaultSignatureName.addListener(_onSignaturePrefsChanged);
+    signaturesRevision.addListener(_onSignaturePrefsChanged);
+    _refreshTapPlaceAvailability();
     if (widget.pdfName.startsWith('scan_')) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _autosaveDocumentToArchive(widget.pdfBytes);
@@ -3734,9 +3804,74 @@ class _EditorScreenState extends State<EditorScreen> {
 
   @override
   void dispose() {
+    defaultSignatureName.removeListener(_onSignaturePrefsChanged);
+    signaturesRevision.removeListener(_onSignaturePrefsChanged);
     _pdfViewerController.dispose();
     _cleanupHistoryCache();
     super.dispose();
+  }
+
+  void _onSignaturePrefsChanged() {
+    _cachedDefaultSigName = null;
+    _cachedDefaultSigBytes = null;
+    _refreshTapPlaceAvailability();
+  }
+
+  Future<void> _refreshTapPlaceAvailability() async {
+    final saved = await SignatureStorage.getSignatures();
+    final resolution = resolveTapSignatureAction(
+      savedSignatures: saved,
+      defaultSignatureName: defaultSignatureName.value,
+    );
+    if (!mounted) return;
+    setState(() {
+      _hasTapPlaceSignature = resolution.type == TapSignatureActionType.placeFile;
+    });
+  }
+
+  Future<void> _handlePageTapForSignature(double rx, double ry) async {
+    if (_isLoadingTapSignature || _isProcessing || !mounted) return;
+    _isLoadingTapSignature = true;
+    try {
+      if (!_hasDismissedTapHint) {
+        setState(() => _hasDismissedTapHint = true);
+      }
+
+      final saved = await SignatureStorage.getSignatures();
+      if (!mounted) return;
+
+      final resolution = resolveTapSignatureAction(
+        savedSignatures: saved,
+        defaultSignatureName: defaultSignatureName.value,
+      );
+
+      if (resolution.type == TapSignatureActionType.placeFile && resolution.file != null) {
+        final targetFile = resolution.file!;
+        final baseName = signatureBasename(targetFile.path);
+        Uint8List bytes;
+        if (_cachedDefaultSigName == baseName && _cachedDefaultSigBytes != null) {
+          bytes = _cachedDefaultSigBytes!;
+        } else {
+          bytes = await targetFile.readAsBytes();
+          if (baseName == defaultSignatureName.value || saved.length == 1) {
+            _cachedDefaultSigName = baseName;
+            _cachedDefaultSigBytes = bytes;
+          }
+        }
+        if (!mounted) return;
+        HapticFeedback.selectionClick();
+        await _loadSignatureFromBytes(bytes, initialRx: rx, initialRy: ry);
+      } else {
+        await _showSignatureSelectionSheet(targetRx: rx, targetRy: ry);
+      }
+    } catch (e) {
+      debugPrint('Error placing signature on tap: $e');
+      if (mounted) {
+        await _showSignatureSelectionSheet(targetRx: rx, targetRy: ry);
+      }
+    } finally {
+      _isLoadingTapSignature = false;
+    }
   }
 
 
@@ -3935,7 +4070,11 @@ class _EditorScreenState extends State<EditorScreen> {
       return;
     }
 
-    File chosenFile = savedSignatures.first;
+    File chosenFile = resolveDefaultSignatureFile(
+          savedSignatures,
+          defaultSignatureName.value,
+        ) ??
+        savedSignatures.first;
     final query = request.signatureQuery?.toLowerCase();
     if (query != null && query.isNotEmpty) {
       for (final file in savedSignatures) {
@@ -4293,7 +4432,7 @@ class _EditorScreenState extends State<EditorScreen> {
     }
   }
 
-  Future<void> _showSignatureSelectionSheet() async {
+  Future<void> _showSignatureSelectionSheet({double? targetRx, double? targetRy}) async {
     final List<File> savedSignatures = await SignatureStorage.getSignatures();
     if (!mounted) return;
 
@@ -4390,83 +4529,109 @@ class _EditorScreenState extends State<EditorScreen> {
                               style: TextStyle(color: c.textSecondary, fontSize: 13),
                             ),
                           )
-                        : ListView.separated(
-                            scrollDirection: Axis.horizontal,
-                            itemCount: savedSignatures.length,
-                            separatorBuilder: (_, _) => const SizedBox(width: 10),
-                            itemBuilder: (itemCtx, index) {
-                              final file = savedSignatures[index];
-                              final label = getSignatureLabel(file, appLanguage.value);
-                              return InkWell(
-                                onTap: () async {
-                                  Navigator.pop(sheetCtx);
-                                  final bytes = await file.readAsBytes();
-                                  _loadSignatureFromBytes(bytes);
-                                },
-                                onLongPress: () => _deleteSignatureFromSheet(file.path, setSheetState, savedSignatures),
-                                borderRadius: BorderRadius.circular(AppRadius.control),
-                                child: Container(
-                                  width: 132,
-                                  clipBehavior: Clip.antiAlias,
-                                  decoration: BoxDecoration(
-                                    color: c.surface,
+                        : ValueListenableBuilder<String?>(
+                            valueListenable: defaultSignatureName,
+                            builder: (context, currentDefaultName, _) {
+                              final ordered = sortSignaturesWithDefaultFirst(
+                                savedSignatures,
+                                currentDefaultName,
+                              );
+                              return ListView.separated(
+                                scrollDirection: Axis.horizontal,
+                                itemCount: ordered.length,
+                                separatorBuilder: (_, _) => const SizedBox(width: 10),
+                                itemBuilder: (itemCtx, index) {
+                                  final file = ordered[index];
+                                  final label = getSignatureLabel(file, appLanguage.value);
+                                  final baseName = signatureBasename(file.path);
+                                  final isDefault = currentDefaultName == baseName;
+                                  return InkWell(
+                                    onTap: () async {
+                                      Navigator.pop(sheetCtx);
+                                      final bytes = await file.readAsBytes();
+                                      if (!mounted) return;
+                                      HapticFeedback.selectionClick();
+                                      await _loadSignatureFromBytes(
+                                        bytes,
+                                        initialRx: targetRx,
+                                        initialRy: targetRy,
+                                      );
+                                    },
+                                    onLongPress: () => _deleteSignatureFromSheet(file.path, setSheetState, savedSignatures),
                                     borderRadius: BorderRadius.circular(AppRadius.control),
-                                    border: Border.all(color: c.border, width: 1.2),
-                                  ),
-                                  child: Stack(
-                                    children: [
-                                      Column(
+                                    child: Container(
+                                      width: 136,
+                                      clipBehavior: Clip.antiAlias,
+                                      decoration: BoxDecoration(
+                                        color: c.surface,
+                                        borderRadius: BorderRadius.circular(AppRadius.control),
+                                        border: Border.all(
+                                          color: isDefault ? c.proText.withValues(alpha: 0.65) : c.border,
+                                          width: isDefault ? 1.5 : 1.2,
+                                        ),
+                                      ),
+                                      child: Column(
                                         children: [
                                           Expanded(
-                                            child: Container(
-                                              color: Colors.white,
-                                              padding: const EdgeInsets.all(8),
-                                              child: Center(
-                                                child: Image.file(file, fit: BoxFit.contain),
-                                              ),
+                                            child: Stack(
+                                              children: [
+                                                Positioned.fill(
+                                                  child: Container(
+                                                    color: Colors.white,
+                                                    padding: const EdgeInsets.fromLTRB(8, 28, 8, 6),
+                                                    child: Center(
+                                                      child: Image.file(file, fit: BoxFit.contain),
+                                                    ),
+                                                  ),
+                                                ),
+                                                PositionedDirectional(
+                                                  top: 0,
+                                                  start: 0,
+                                                  child: _buildDefaultStarToggle(
+                                                    context: itemCtx,
+                                                    fileName: baseName,
+                                                    isDefault: isDefault,
+                                                    showLabelWhenDefault: false,
+                                                  ),
+                                                ),
+                                              ],
                                             ),
                                           ),
                                           Divider(height: 1, color: c.border),
                                           Container(
                                             width: double.infinity,
                                             color: c.surfaceSubtle,
-                                            padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 6),
-                                            child: Text(
-                                              label,
-                                              textAlign: TextAlign.center,
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w700,
-                                                color: c.textPrimary,
-                                              ),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
+                                            padding: const EdgeInsetsDirectional.only(start: 8, end: 2),
+                                            child: Row(
+                                              children: [
+                                                Expanded(
+                                                  child: Text(
+                                                    label,
+                                                    style: TextStyle(
+                                                      fontSize: 11,
+                                                      fontWeight: FontWeight.w700,
+                                                      color: c.textPrimary,
+                                                    ),
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                  ),
+                                                ),
+                                                IconButton(
+                                                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                                                  padding: EdgeInsets.zero,
+                                                  visualDensity: VisualDensity.compact,
+                                                  icon: Icon(Icons.delete_outline, color: c.textSecondary, size: 15),
+                                                  onPressed: () => _deleteSignatureFromSheet(file.path, setSheetState, savedSignatures),
+                                                  tooltip: getStr('delete_signature'),
+                                                ),
+                                              ],
                                             ),
                                           ),
                                         ],
                                       ),
-                                      PositionedDirectional(
-                                        top: 0,
-                                        end: 0,
-                                        child: IconButton(
-                                          constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-                                          padding: EdgeInsets.zero,
-                                          icon: Container(
-                                            width: 22,
-                                            height: 22,
-                                            decoration: BoxDecoration(
-                                              color: c.danger.withValues(alpha: 0.9),
-                                              shape: BoxShape.circle,
-                                            ),
-                                            child: const Icon(Icons.close, color: Colors.white, size: 12),
-                                          ),
-                                          onPressed: () => _deleteSignatureFromSheet(file.path, setSheetState, savedSignatures),
-                                          tooltip: getStr('delete_signature'),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
+                                    ),
+                                  );
+                                },
                               );
                             },
                           ),
@@ -5337,26 +5502,30 @@ class _EditorScreenState extends State<EditorScreen> {
                             enableTextSelection: false,
                             enableDocumentLinkAnnotation: false,
                             onTap: (PdfGestureDetails details) {
-                              if (details.pageNumber == _currentPage) {
-                                final pageIndex = _currentPage - 1;
-                                if (pageIndex >= 0 && pageIndex < _pdfPageSizes.length) {
-                                  final double pdfWidth = _pdfPageSizes[pageIndex].width;
-                                  final double pdfHeight = _pdfPageSizes[pageIndex].height;
-                                  final int rotation = _pdfPageRotations.length > pageIndex ? _pdfPageRotations[pageIndex] : 0;
-                                  final bool isRotated = rotation == 90 || rotation == 270;
-                                  final double visualWidth = isRotated ? pdfHeight : pdfWidth;
-                                  final double visualHeight = isRotated ? pdfWidth : pdfHeight;
+                              if (_activeTool != EditTool.signature || _isProcessing || _isSamplingColor) return;
+                              final pageIndex = details.pageNumber - 1;
+                              if (pageIndex < 0 || pageIndex >= _pdfPageSizes.length) return;
 
-                                  if (_signatureBytes != null) {
-                                    setState(() {
-                                      // details.pagePosition is in visual page space
-                                      final double rx = (details.pagePosition.dx / visualWidth).clamp(0.0, 1.0);
-                                      final double ry = (details.pagePosition.dy / visualHeight).clamp(0.0, 1.0);
-                                      _overlayRx = rx;
-                                      _overlayRy = ry;
-                                    });
-                                  }
-                                }
+                              final double pdfWidth = _pdfPageSizes[pageIndex].width;
+                              final double pdfHeight = _pdfPageSizes[pageIndex].height;
+                              final int rotation = _pdfPageRotations.length > pageIndex ? _pdfPageRotations[pageIndex] : 0;
+                              final bool isRotated = rotation == 90 || rotation == 270;
+                              final double visualWidth = isRotated ? pdfHeight : pdfWidth;
+                              final double visualHeight = isRotated ? pdfWidth : pdfHeight;
+                              final double rx = (details.pagePosition.dx / visualWidth).clamp(0.0, 1.0);
+                              final double ry = (details.pagePosition.dy / visualHeight).clamp(0.0, 1.0);
+
+                              if (details.pageNumber != _currentPage) {
+                                setState(() => _currentPage = details.pageNumber);
+                              }
+
+                              if (_signatureBytes != null) {
+                                setState(() {
+                                  _overlayRx = rx;
+                                  _overlayRy = ry;
+                                });
+                              } else {
+                                _handlePageTapForSignature(rx, ry);
                               }
                             },
                             onDocumentLoaded: (PdfDocumentLoadedDetails details) {
@@ -5786,6 +5955,61 @@ class _EditorScreenState extends State<EditorScreen> {
                     ),
                   ),
                 ),
+
+              // Decision D4A: Subtle one-time hint pill above page indicator & floating toolbar
+              Positioned(
+                bottom: 132,
+                left: 16,
+                right: 16,
+                child: IgnorePointer(
+                  child: AnimatedOpacity(
+                    opacity: (_activeTool == EditTool.signature &&
+                            _signatureBytes == null &&
+                            !_hasDismissedTapHint &&
+                            _hasTapPlaceSignature &&
+                            !_isProcessing)
+                        ? 1.0
+                        : 0.0,
+                    duration: const Duration(milliseconds: 220),
+                    child: Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: c.surface.withValues(alpha: 0.96),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: c.border, width: 1),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.08),
+                              blurRadius: 10,
+                              offset: const Offset(0, 3),
+                            ),
+                          ],
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.touch_app_outlined, size: 15, color: c.brandPrimary),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                getStr('tap_to_place_signature_hint'),
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: c.textSecondary,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
 
               // Floating Page Number Indicator (RTL-aware + tabular figures)
               if (_pdfPageSizes.isNotEmpty)
@@ -7333,6 +7557,84 @@ class DrawingPainter extends CustomPainter {
   bool shouldRepaint(covariant DrawingPainter oldDelegate) {
     return true;
   }
+}
+
+Widget _buildDefaultStarToggle({
+  required BuildContext context,
+  required String fileName,
+  required bool isDefault,
+  required bool showLabelWhenDefault,
+}) {
+  final c = AppColors.of(context);
+  return Semantics(
+    label: isDefault
+        ? getStr('remove_default_signature')
+        : getStr('set_as_default_signature'),
+    button: true,
+    toggled: isDefault,
+    child: Tooltip(
+      message: isDefault
+          ? getStr('remove_default_signature')
+          : getStr('set_as_default_signature'),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppRadius.chip),
+        onTap: () async {
+          HapticFeedback.selectionClick();
+          await AppSettings.setDefaultSignatureName(isDefault ? null : fileName);
+        },
+        child: Container(
+          constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+          alignment: AlignmentDirectional.topStart,
+          padding: const EdgeInsets.all(6),
+          child: isDefault
+              ? Container(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: showLabelWhenDefault ? 7 : 5,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: c.proBg,
+                    borderRadius: BorderRadius.circular(AppRadius.chip),
+                    border: Border.all(
+                      color: c.proText.withValues(alpha: 0.35),
+                      width: 0.8,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.star_rounded, size: 14, color: c.proText),
+                      if (showLabelWhenDefault) ...[
+                        const SizedBox(width: 3),
+                        Text(
+                          getStr('default_signature'),
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: c.proText,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                )
+              : Container(
+                  width: 26,
+                  height: 26,
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.05),
+                    borderRadius: BorderRadius.circular(AppRadius.chip),
+                  ),
+                  child: const Icon(
+                    Icons.star_outline_rounded,
+                    size: 16,
+                    color: Color(0xFF64748B),
+                  ),
+                ),
+        ),
+      ),
+    ),
+  );
 }
 
 Widget _buildStampIcon({bool isActive = true, double size = 24, Color? color}) {
