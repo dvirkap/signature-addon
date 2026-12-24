@@ -28,9 +28,15 @@ import 'batch_sign_dialog.dart';
 import 'pdf_tools_screens.dart';
 import 'office_conversion_service.dart';
 import 'deep_link_service.dart';
+import 'app_theme.dart';
+import 'ui_components.dart';
+
+const String kAppVersion = '1.8.0';
 
 final ValueNotifier<String> appLanguage = ValueNotifier('he');
 final ValueNotifier<ThemeMode> appThemeMode = ValueNotifier(ThemeMode.light);
+final ValueNotifier<int> signaturesRevision = ValueNotifier<int>(0);
+final ValueNotifier<int> archiveRevision = ValueNotifier<int>(0);
 
 String getStr(String key) {
   final lang = appLanguage.value;
@@ -243,12 +249,8 @@ class _MyAppState extends State<MyApp> {
     final lang = await AppSettings.getLanguage();
     appLanguage.value = lang;
     final theme = await AppSettings.getThemeMode();
-    final isPro = IapService.instance.isPro.value;
-    if (theme == 'dark' && isPro) {
-      appThemeMode.value = ThemeMode.dark;
-    } else {
-      appThemeMode.value = ThemeMode.light;
-    }
+    // Decision 7A: Dark mode is free for all users.
+    appThemeMode.value = theme == 'dark' ? ThemeMode.dark : ThemeMode.light;
   }
 
   @override
@@ -260,7 +262,7 @@ class _MyAppState extends State<MyApp> {
         final currentThemeMode = appThemeMode.value;
 
         return MaterialApp(
-          title: lang == 'he' ? 'FreeSign PDF - פשוט לחתום' : 'FreeSign PDF',
+          title: lang == 'he' ? 'פשוט לחתום' : 'FreeSign PDF',
           debugShowCheckedModeBanner: false,
           locale: Locale(lang),
           localizationsDelegates: const [
@@ -270,92 +272,8 @@ class _MyAppState extends State<MyApp> {
           ],
           supportedLocales: appSupportedLanguages.keys.map((code) => Locale(code)).toList(),
           themeMode: currentThemeMode,
-          theme: ThemeData(
-            useMaterial3: true,
-            fontFamily: 'Assistant',
-            scaffoldBackgroundColor: const Color(0xFFF4F6FB),
-            colorScheme: ColorScheme.fromSeed(
-              seedColor: const Color(0xFF6366F1),
-              primary: const Color(0xFF6366F1),
-              secondary: const Color(0xFF10B981),
-              surface: Colors.white,
-              surfaceContainerLow: const Color(0xFFF8FAFD),
-              surfaceContainer: const Color(0xFFFFFFFF),
-              surfaceContainerHigh: const Color(0xFFF1F5F9),
-              onSurface: const Color(0xFF0F172A),
-              brightness: Brightness.light,
-            ),
-            appBarTheme: const AppBarTheme(
-              backgroundColor: Color(0xFFF4F6FB),
-              foregroundColor: Color(0xFF0F172A),
-              elevation: 0,
-              centerTitle: true,
-              iconTheme: IconThemeData(color: Color(0xFF1E1B4B)),
-              titleTextStyle: TextStyle(
-                fontFamily: 'Assistant',
-                fontSize: 20,
-                fontWeight: FontWeight.bold,
-                color: Color(0xFF0F172A),
-              ),
-            ),
-            cardTheme: CardThemeData(
-              color: Colors.white,
-              elevation: 0,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
-                side: const BorderSide(color: Color(0xFFEEF2F6), width: 1.2),
-              ),
-            ),
-            floatingActionButtonTheme: FloatingActionButtonThemeData(
-              backgroundColor: const Color(0xFF6366F1),
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              elevation: 3,
-            ),
-          ),
-          darkTheme: ThemeData(
-            useMaterial3: true,
-            fontFamily: 'Assistant',
-            scaffoldBackgroundColor: const Color(0xFF0F172A),
-            colorScheme: ColorScheme.fromSeed(
-              seedColor: const Color(0xFF6366F1),
-              primary: const Color(0xFF818CF8),
-              secondary: const Color(0xFF34D399),
-              surface: const Color(0xFF1E293B),
-              surfaceContainerLow: const Color(0xFF182234),
-              surfaceContainer: const Color(0xFF1E293B),
-              surfaceContainerHigh: const Color(0xFF27354A),
-              onSurface: const Color(0xFFF8FAFC),
-              brightness: Brightness.dark,
-            ),
-            appBarTheme: const AppBarTheme(
-              backgroundColor: Color(0xFF0F172A),
-              foregroundColor: Color(0xFFF8FAFC),
-              elevation: 0,
-              centerTitle: true,
-              iconTheme: IconThemeData(color: Color(0xFFF8FAFC)),
-              titleTextStyle: TextStyle(
-                fontFamily: 'Assistant',
-                fontSize: 20,
-                fontWeight: FontWeight.bold,
-                color: Color(0xFFF8FAFC),
-              ),
-            ),
-            cardTheme: CardThemeData(
-              color: const Color(0xFF1E293B),
-              elevation: 0,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
-                side: const BorderSide(color: Color(0xFF334155), width: 1.2),
-              ),
-            ),
-            floatingActionButtonTheme: FloatingActionButtonThemeData(
-              backgroundColor: const Color(0xFF818CF8),
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              elevation: 3,
-            ),
-          ),
+          theme: AppTheme.lightTheme,
+          darkTheme: AppTheme.darkTheme,
           home: const DashboardScreen(),
         );
       },
@@ -524,6 +442,7 @@ class SignatureStorage {
     }
     final file = File('${dir.path}/$fileName');
     await file.writeAsBytes(processedBytes);
+    signaturesRevision.value++;
     return file;
   }
 
@@ -532,6 +451,7 @@ class SignatureStorage {
       final file = File(path);
       if (await file.exists()) {
         await file.delete();
+        signaturesRevision.value++;
       }
     } catch (e) {
       debugPrint('Error deleting signature: $e');
