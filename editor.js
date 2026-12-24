@@ -55,6 +55,7 @@ if (typeof chrome === 'undefined' || !chrome.storage) {
 
 let pdfBytes = null;
 let pdfFileName = "document.pdf";
+let activeFileHandle = null; // File System Access API handle for round-trip save-back
 let totalPagesCount = 1;
 let savedSignatures = [];
 let placedInstances = [];
@@ -117,8 +118,15 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   const params = new URLSearchParams(window.location.search);
+  const pendingFlag = params.get('pending');
   const pdfUrl = params.get('file');
-  if (pdfUrl) loadPdfFromUrl(pdfUrl);
+  const paramName = params.get('name') || '';
+  const paramKind = params.get('kind') || '';
+  if (pendingFlag === '1') {
+    await loadPendingStorageDocument();
+  } else if (pdfUrl) {
+    loadPdfFromUrl(pdfUrl, paramName, paramKind);
+  }
 });
 
 async function loadPdfJs() {
@@ -674,17 +682,241 @@ async function deleteSig(id) {
 // ==================== PDF Loading ====================
 function initDropZone() {
   const dz = document.getElementById('drop-zone'), fi = document.getElementById('pdf-file-input');
-  dz.onclick = () => fi.click();
-  fi.onchange = e => { if (e.target.files[0]) loadPdfFile(e.target.files[0]); };
+  const loadLabel = document.getElementById('load-file-label');
+
+  async function pickWithHandleOrFallback(fallbackClick) {
+    if (window.showOpenFilePicker) {
+      try {
+        const handles = await window.showOpenFilePicker({
+          multiple: true,
+          types: [
+            {
+              description: 'Documents & Images',
+              accept: {
+                'application/pdf': ['.pdf'],
+                'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx'],
+                'application/msword': ['.doc'],
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
+                'application/vnd.ms-excel': ['.xls'],
+                'image/*': ['.png', '.jpg', '.jpeg', '.webp']
+              }
+            }
+          ]
+        });
+        if (!handles || !handles.length) return;
+        const files = [];
+        for (const h of handles) {
+          files.push(await h.getFile());
+        }
+        activeFileHandle = handles.length === 1 && files[0].name.toLowerCase().endsWith('.pdf') ? handles[0] : null;
+        if (files.length > 1 && files.every(isImageFile)) {
+          await loadImagesAsPdf(files);
+        } else {
+          await loadPdfFile(files[0], activeFileHandle);
+        }
+        return;
+      } catch (e) {
+        if (e?.name === 'AbortError') return;
+      }
+    }
+    fallbackClick();
+  }
+
+  dz.onclick = () => pickWithHandleOrFallback(() => fi.click());
+  if (loadLabel) {
+    loadLabel.addEventListener('click', (e) => {
+      if (window.showOpenFilePicker && e.target !== fi) {
+        e.preventDefault();
+        pickWithHandleOrFallback(() => fi.click());
+      }
+    });
+  }
+  fi.onchange = async e => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    activeFileHandle = null;
+    if (files.length > 1 && files.every(isImageFile)) {
+      await loadImagesAsPdf(files);
+    } else {
+      await loadPdfFile(files[0], null);
+    }
+  };
   window.addEventListener('dragover', e => e.preventDefault());
   window.addEventListener('drop', e => e.preventDefault());
   dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
   dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
-  dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('dragover'); if(e.dataTransfer.files.length) loadPdfFile(e.dataTransfer.files[0]); });
+  dz.addEventListener('drop', async e => {
+    e.preventDefault();
+    dz.classList.remove('dragover');
+    const files = Array.from(e.dataTransfer?.files || []);
+    if (!files.length) return;
+    activeFileHandle = null;
+    if (files.length > 1 && files.every(isImageFile)) {
+      await loadImagesAsPdf(files);
+    } else {
+      await loadPdfFile(files[0], null);
+    }
+  });
+
+  // Clipboard paste (Ctrl+V screenshots, images, or PDFs)
+  window.addEventListener('paste', async e => {
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+    const items = Array.from(e.clipboardData?.items || []);
+    const files = [];
+    for (const item of items) {
+      if (item.kind === 'file') {
+        const f = item.getAsFile();
+        if (f) files.push(f);
+      }
+    }
+    if (!files.length) return;
+    e.preventDefault();
+    activeFileHandle = null;
+    if (files.every(isImageFile)) {
+      await loadImagesAsPdf(files);
+    } else {
+      await loadPdfFile(files[0], null);
+    }
+  });
 }
 
-async function loadPdfFile(file) {
+function isImageFile(fileOrName, contentType = '') {
+  const name = typeof fileOrName === 'string' ? fileOrName : (fileOrName?.name || '');
+  const type = contentType || (typeof fileOrName === 'object' ? (fileOrName?.type || '') : '');
+  if (type.toLowerCase().startsWith('image/')) return true;
+  return /\.(png|jpe?g|webp|gif|bmp)$/i.test(name);
+}
+
+function base64ToUint8Array(base64) {
+  const binary = atob(base64);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+async function imageBytesToPngBytes(bytes, mimeType) {
+  return new Promise((resolve, reject) => {
+    const blob = new Blob([bytes], { type: mimeType || 'image/png' });
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const c = document.createElement('canvas');
+        c.width = img.naturalWidth || 1024;
+        c.height = img.naturalHeight || 1024;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, c.width, c.height);
+        ctx.drawImage(img, 0, 0);
+        c.toBlob(async (pngBlob) => {
+          URL.revokeObjectURL(url);
+          if (!pngBlob) { reject(new Error('PNG conversion failed')); return; }
+          resolve(new Uint8Array(await pngBlob.arrayBuffer()));
+        }, 'image/png');
+      } catch (err) {
+        URL.revokeObjectURL(url);
+        reject(err);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('Failed to decode image'));
+    };
+    img.src = url;
+  });
+}
+
+async function loadImageBytesAsPdf(imageItems, suggestedName = 'image_document.pdf') {
+  const doc = await PDFLib.PDFDocument.create();
+  for (const item of imageItems) {
+    const bytes = item.bytes;
+    const lowerType = (item.type || '').toLowerCase();
+    const lowerName = (item.name || '').toLowerCase();
+    let embedded;
+    if (lowerType.includes('jpeg') || lowerType.includes('jpg') || /\.jpe?g$/.test(lowerName)) {
+      embedded = await doc.embedJpg(bytes);
+    } else if (lowerType.includes('png') || lowerName.endsWith('.png')) {
+      embedded = await doc.embedPng(bytes);
+    } else {
+      const pngBytes = await imageBytesToPngBytes(bytes, lowerType || 'image/png');
+      embedded = await doc.embedPng(pngBytes);
+    }
+    const { width, height } = embedded.scale(1);
+    const page = doc.addPage([width, height]);
+    page.drawImage(embedded, { x: 0, y: 0, width, height });
+  }
+  const dotIdx = suggestedName.lastIndexOf('.');
+  const base = dotIdx !== -1 ? suggestedName.substring(0, dotIdx) : suggestedName;
+  pdfFileName = `${base}.pdf`;
+  pdfBytes = new Uint8Array(await doc.save());
+  renderPdf();
+}
+
+async function loadImagesAsPdf(files) {
+  const items = [];
+  for (const f of files) {
+    items.push({
+      bytes: new Uint8Array(await f.arrayBuffer()),
+      type: f.type || '',
+      name: f.name || 'image.png'
+    });
+  }
+  await loadImageBytesAsPdf(items, files[0]?.name || 'scanned_images.pdf');
+}
+
+async function loadPendingStorageDocument() {
+  try {
+    const res = await chrome.storage.local.get('pendingSignDoc');
+    const doc = res?.pendingSignDoc;
+    if (!doc?.base64) return;
+    await chrome.storage.local.remove('pendingSignDoc');
+    const bytes = base64ToUint8Array(doc.base64);
+    const name = doc.fileName || 'document.pdf';
+    const ct = doc.contentType || '';
+    const file = new File([bytes], name, { type: ct });
+    await routeLoadedBytes(bytes, name, ct, file);
+  } catch (e) {
+    console.error('Failed loading pending document:', e);
+  }
+}
+
+async function routeLoadedBytes(bytes, fileName, contentType = '', fileObj = null) {
+  const lowerName = (fileName || '').toLowerCase();
+  const lowerType = (contentType || '').toLowerCase();
+  const isPdfMagic = bytes.length >= 4 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46;
+
+  if (isPdfMagic || lowerType.includes('application/pdf') || lowerName.endsWith('.pdf')) {
+    pdfFileName = lowerName.endsWith('.pdf') ? fileName : `${fileName || 'document'}.pdf`;
+    pdfBytes = bytes;
+    renderPdf();
+    return;
+  }
+
+  if (isImageFile(fileName, contentType)) {
+    await loadImageBytesAsPdf([{ bytes, type: contentType, name: fileName }], fileName || 'image.pdf');
+    return;
+  }
+
+  const fakeFile = fileObj || new File([bytes], fileName || 'document', { type: contentType });
+  await loadPdfFile(fakeFile, null);
+}
+
+async function loadPdfFile(file, fileHandle = null) {
   const fileName = file.name || 'document';
+  if (fileHandle !== undefined) activeFileHandle = fileHandle;
+
+  if (isImageFile(file)) {
+    try {
+      await loadImagesAsPdf([file]);
+    } catch (e) {
+      console.error('Image-to-PDF conversion error:', e);
+      alert('שגיאה בטעינת התמונה: ' + (e.message || e));
+    }
+    return;
+  }
   
   if (typeof LocalOfficeEngine !== 'undefined' && LocalOfficeEngine.isOfficeFile(fileName)) {
     const fileInfo = document.getElementById('file-info');
@@ -764,14 +996,39 @@ async function loadPdfFile(file) {
   reader.readAsArrayBuffer(file);
 }
 
-async function loadPdfFromUrl(url) {
+async function loadPdfFromUrl(url, preferredName = '', preferredKind = '') {
   document.getElementById('file-info').innerHTML = `<span>${translations[currentLanguage].loadingPdfText}</span>`;
   try {
-    const resp = await fetch(url); if (!resp.ok) throw new Error("Network error");
-    pdfBytes = new Uint8Array(await resp.arrayBuffer());
-    try { pdfFileName = new URL(url).pathname.split('/').pop() || "document.pdf"; } catch { pdfFileName = "download.pdf"; }
-    if (!pdfFileName.toLowerCase().endsWith('.pdf')) pdfFileName += '.pdf';
-    renderPdf();
+    let bytes = null;
+    let contentType = '';
+    let resolvedName = preferredName || '';
+
+    try {
+      const resp = await fetch(url, { credentials: 'include' });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      contentType = resp.headers.get('content-type') || '';
+      bytes = new Uint8Array(await resp.arrayBuffer());
+    } catch (directErr) {
+      // Fallback via background service worker (bypasses page CORS and carries cookies)
+      if (chrome?.runtime?.sendMessage) {
+        const bgRes = await chrome.runtime.sendMessage({ action: 'fetchResource', url });
+        if (!bgRes?.ok || !bgRes.base64) throw new Error(bgRes?.error || directErr.message);
+        bytes = base64ToUint8Array(bgRes.base64);
+        contentType = bgRes.contentType || '';
+        if (!resolvedName && bgRes.fileName) resolvedName = bgRes.fileName;
+      } else {
+        throw directErr;
+      }
+    }
+
+    if (!resolvedName) {
+      try { resolvedName = decodeURIComponent(new URL(url).pathname.split('/').pop() || 'document.pdf'); }
+      catch { resolvedName = 'download.pdf'; }
+    }
+    if (preferredKind === 'image' && !contentType.startsWith('image/')) {
+      contentType = 'image/png';
+    }
+    await routeLoadedBytes(bytes, resolvedName, contentType);
   } catch (e) {
     console.error("Fetch error:", e);
     document.getElementById('file-info').innerHTML = `<span style="color:var(--error-color);">${translations[currentLanguage].loadingError}</span>`;
@@ -785,6 +1042,10 @@ async function renderPdf() {
   document.getElementById('pages-container').style.display = 'flex';
   document.getElementById('page-controls').style.display = 'flex';
   document.getElementById('download-pdf').style.display = 'inline-flex';
+  const saveAsBtn = document.getElementById('save-as-pdf');
+  if (saveAsBtn && (window.showSaveFilePicker || activeFileHandle)) saveAsBtn.style.display = 'inline-flex';
+  const shareBtn = document.getElementById('share-pdf');
+  if (shareBtn && typeof navigator.share === 'function') shareBtn.style.display = 'inline-flex';
   document.getElementById('file-info').innerHTML = `<span>${pdfFileName}</span>`;
   document.getElementById('floating-toolbar').style.display = 'flex';
   document.getElementById('zoom-controls').style.display = 'flex';
@@ -1222,119 +1483,97 @@ function setupInteraction(inst, el, overlay) {
   });
 }
 
-// ==================== Download Signed PDF ====================
+// ==================== Download / Save-Back / Share Signed PDF ====================
+async function buildSignedPdfBytes() {
+  saveAllDrawingCanvases();
+  const pdfDoc = await PDFLib.PDFDocument.load(pdfBytes);
+  const newPdfDoc = await PDFLib.PDFDocument.create();
+
+  for (let idx = 0; idx < pagesStructure.length; idx++) {
+    const p = pagesStructure[idx];
+    const [copiedPage] = await newPdfDoc.copyPages(pdfDoc, [p.originalIndex]);
+    const page = newPdfDoc.addPage(copiedPage);
+    const origRotation = copiedPage.getRotation().angle;
+    page.setRotation(PDFLib.degrees((origRotation + p.rotation) % 360));
+
+    const cropBox = page.getCropBox() || page.getMediaBox();
+    const pW = cropBox.width;
+    const pH = cropBox.height;
+    const cropX = cropBox.x || 0;
+    const cropY = cropBox.y || 0;
+
+    if (p.drawingDataUrl) {
+      const imgBytes = await fetch(p.drawingDataUrl).then(r => r.arrayBuffer());
+      const pngImage = await newPdfDoc.embedPng(imgBytes);
+      page.drawImage(pngImage, { x: cropX, y: cropY, width: pW, height: pH });
+    }
+
+    const pageInstances = placedInstances.filter(inst => inst.pageId === p.id);
+    for (const inst of pageInstances) {
+      let imgDataUrl = inst.imgData;
+      if (imgDataUrl.startsWith("data:image/webp")) {
+        imgDataUrl = await convertWebpToPng(imgDataUrl);
+      }
+      const imgBytes = await fetch(imgDataUrl).then(r => r.arrayBuffer());
+      const pngImage = await newPdfDoc.embedPng(imgBytes);
+
+      const totalRot = (origRotation + p.rotation) % 360;
+      let viewW = pW, viewH = pH;
+      if (totalRot === 90 || totalRot === 270) { viewW = pH; viewH = pW; }
+
+      const x_view = inst.rx * viewW;
+      const y_view = inst.ry * viewH;
+      const w_view = inst.rw * viewW;
+      const h_view = inst.rh * viewH;
+
+      let w_pdf = w_view, h_pdf = h_view, cx_pdf = 0, cy_pdf = 0, rot_pdf = -inst.rotation;
+      if (totalRot === 0) {
+        cx_pdf = x_view + w_view / 2 + cropX;
+        cy_pdf = (pH - y_view - h_view / 2) + cropY;
+        rot_pdf = -inst.rotation;
+      } else if (totalRot === 90) {
+        cx_pdf = (pW - y_view - h_view / 2) + cropX;
+        cy_pdf = (pH - x_view - w_view / 2) + cropY;
+        w_pdf = h_view; h_pdf = w_view;
+        rot_pdf = -(inst.rotation + 90);
+      } else if (totalRot === 180) {
+        cx_pdf = (pW - x_view - w_view / 2) + cropX;
+        cy_pdf = (y_view + h_view / 2) + cropY;
+        rot_pdf = -(inst.rotation + 180);
+      } else if (totalRot === 270) {
+        cx_pdf = (y_view + h_view / 2) + cropX;
+        cy_pdf = (x_view + w_view / 2) + cropY;
+        w_pdf = h_view; h_pdf = w_view;
+        rot_pdf = -(inst.rotation + 270);
+      }
+
+      const rad = rot_pdf * Math.PI / 180;
+      const x_draw = cx_pdf - (w_pdf / 2) * Math.cos(rad) + (h_pdf / 2) * Math.sin(rad);
+      const y_draw = cy_pdf - (w_pdf / 2) * Math.sin(rad) - (h_pdf / 2) * Math.cos(rad);
+      page.drawImage(pngImage, {
+        x: x_draw,
+        y: y_draw,
+        width: w_pdf,
+        height: h_pdf,
+        rotate: PDFLib.degrees(rot_pdf)
+      });
+    }
+  }
+
+  const modBytes = await newPdfDoc.save();
+  let outName = pdfFileName;
+  if (outName.toLowerCase().endsWith('.pdf')) outName = outName.slice(0, -4) + "_signed.pdf";
+  else outName += "_signed.pdf";
+  return { modBytes, outName };
+}
+
 document.getElementById('download-pdf').onclick = async () => {
   if (!pdfBytes) return;
   const btn = document.getElementById('download-pdf');
   const origText = btn.innerHTML; btn.disabled = true; btn.innerHTML = translations[currentLanguage].creatingFile;
 
   try {
-    saveAllDrawingCanvases();
-    const pdfDoc = await PDFLib.PDFDocument.load(pdfBytes);
-    const newPdfDoc = await PDFLib.PDFDocument.create();
-
-    for (let idx = 0; idx < pagesStructure.length; idx++) {
-      const p = pagesStructure[idx];
-
-      // Copy original page
-      const [copiedPage] = await newPdfDoc.copyPages(pdfDoc, [p.originalIndex]);
-      const page = newPdfDoc.addPage(copiedPage);
-
-      // Apply dynamic rotation relative to original page rotation
-      const origRotation = copiedPage.getRotation().angle;
-      page.setRotation(PDFLib.degrees((origRotation + p.rotation) % 360));
-
-      const cropBox = page.getCropBox() || page.getMediaBox();
-      const pW = cropBox.width;
-      const pH = cropBox.height;
-      const cropX = cropBox.x || 0;
-      const cropY = cropBox.y || 0;
-
-      // Draw Drawing Canvas content (if any exists)
-      if (p.drawingDataUrl) {
-        const imgBytes = await fetch(p.drawingDataUrl).then(r => r.arrayBuffer());
-        const pngImage = await newPdfDoc.embedPng(imgBytes);
-        page.drawImage(pngImage, {
-          x: cropX,
-          y: cropY,
-          width: pW,
-          height: pH
-        });
-      }
-
-      // Draw Placed Signature Instances for this page
-      const pageInstances = placedInstances.filter(inst => inst.pageId === p.id);
-      for (const inst of pageInstances) {
-        let imgDataUrl = inst.imgData;
-        if (imgDataUrl.startsWith("data:image/webp")) {
-          imgDataUrl = await convertWebpToPng(imgDataUrl);
-        }
-        const imgBytes = await fetch(imgDataUrl).then(r => r.arrayBuffer());
-        const pngImage = await newPdfDoc.embedPng(imgBytes);
-
-        // Visual page dimensions as shown in UI
-        const origRotation = copiedPage.getRotation().angle;
-        const totalRot = (origRotation + p.rotation) % 360;
-        
-        let viewW = pW;
-        let viewH = pH;
-        if (totalRot === 90 || totalRot === 270) {
-          viewW = pH;
-          viewH = pW;
-        }
-
-        const x_view = inst.rx * viewW;
-        const y_view = inst.ry * viewH;
-        const w_view = inst.rw * viewW;
-        const h_view = inst.rh * viewH;
-
-        let w_pdf = w_view;
-        let h_pdf = h_view;
-        let cx_pdf = 0;
-        let cy_pdf = 0;
-        let rot_pdf = -inst.rotation;
-
-        if (totalRot === 0) {
-          cx_pdf = x_view + w_view/2 + cropX;
-          cy_pdf = (pH - y_view - h_view/2) + cropY;
-          rot_pdf = -inst.rotation;
-        } else if (totalRot === 90) {
-          cx_pdf = (pW - y_view - h_view/2) + cropX;
-          cy_pdf = (pH - x_view - w_view/2) + cropY;
-          w_pdf = h_view;
-          h_pdf = w_view;
-          rot_pdf = -(inst.rotation + 90);
-        } else if (totalRot === 180) {
-          cx_pdf = (pW - x_view - w_view/2) + cropX;
-          cy_pdf = (y_view + h_view/2) + cropY;
-          rot_pdf = -(inst.rotation + 180);
-        } else if (totalRot === 270) {
-          cx_pdf = (y_view + h_view/2) + cropX;
-          cy_pdf = (x_view + w_view/2) + cropY;
-          w_pdf = h_view;
-          h_pdf = w_view;
-          rot_pdf = -(inst.rotation + 270);
-        }
-
-        // Translate Center Pivot back to Bottom-Left for PDF-lib drawing coordinate system
-        const rad = rot_pdf * Math.PI / 180;
-        const x_draw = cx_pdf - (w_pdf / 2) * Math.cos(rad) + (h_pdf / 2) * Math.sin(rad);
-        const y_draw = cy_pdf - (w_pdf / 2) * Math.sin(rad) - (h_pdf / 2) * Math.cos(rad);
-
-        page.drawImage(pngImage, { 
-          x: x_draw, 
-          y: y_draw, 
-          width: w_pdf, 
-          height: h_pdf,
-          rotate: PDFLib.degrees(rot_pdf)
-        });
-      }
-    }
-
-    const modBytes = await newPdfDoc.save();
-    let outName = pdfFileName;
-    if (outName.toLowerCase().endsWith('.pdf')) outName = outName.slice(0,-4) + "_signed.pdf";
-    else outName += "_signed.pdf";
+    const { modBytes, outName } = await buildSignedPdfBytes();
 
     if (window.FlutterJustSign) {
       let binary = '';
@@ -1361,6 +1600,77 @@ document.getElementById('download-pdf').onclick = async () => {
     btn.disabled = false; btn.innerHTML = origText;
   }
 };
+
+const saveAsPdfBtn = document.getElementById('save-as-pdf');
+if (saveAsPdfBtn) {
+  saveAsPdfBtn.onclick = async () => {
+    if (!pdfBytes) return;
+    const origText = saveAsPdfBtn.innerHTML;
+    saveAsPdfBtn.disabled = true;
+    try {
+      const { modBytes, outName } = await buildSignedPdfBytes();
+      const blob = new Blob([modBytes], { type: "application/pdf" });
+
+      if (activeFileHandle) {
+        try {
+          const perm = await activeFileHandle.requestPermission({ mode: 'readwrite' });
+          if (perm === 'granted') {
+            const writable = await activeFileHandle.createWritable();
+            await writable.write(blob);
+            await writable.close();
+            alert(currentLanguage === 'he' ? 'המסמך נשמר חזרה לקובץ המקורי בהצלחה!' : 'Document saved back to the original file!');
+            return;
+          }
+        } catch (handleErr) {
+          console.warn('Direct write-back declined, falling back to Save As:', handleErr);
+        }
+      }
+
+      if (window.showSaveFilePicker) {
+        const handle = await window.showSaveFilePicker({
+          suggestedName: outName,
+          types: [{ description: 'PDF Document', accept: { 'application/pdf': ['.pdf'] } }]
+        });
+        const writable = await handle.createWritable();
+        await writable.write(blob);
+        await writable.close();
+        activeFileHandle = handle;
+        alert(currentLanguage === 'he' ? 'המסמך נשמר בהצלחה!' : 'Document saved successfully!');
+      }
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        console.error('Save As error:', err);
+        alert(translations[currentLanguage].signingError);
+      }
+    } finally {
+      saveAsPdfBtn.disabled = false;
+      saveAsPdfBtn.innerHTML = origText;
+    }
+  };
+}
+
+const sharePdfBtn = document.getElementById('share-pdf');
+if (sharePdfBtn) {
+  sharePdfBtn.onclick = async () => {
+    if (!pdfBytes || typeof navigator.share !== 'function') return;
+    sharePdfBtn.disabled = true;
+    try {
+      const { modBytes, outName } = await buildSignedPdfBytes();
+      const file = new File([modBytes], outName, { type: 'application/pdf' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: outName });
+      } else {
+        alert(currentLanguage === 'he' ? 'שיתוף קובץ אינו נתמך בדפדפן זה — השתמש בכפתור ההורדה.' : 'File sharing is not supported in this browser — use Download.');
+      }
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        console.error('Share error:', err);
+      }
+    } finally {
+      sharePdfBtn.disabled = false;
+    }
+  };
+}
 
 // Prevent native browser pinch-to-zoom and gesture-zoom on mobile devices
 document.addEventListener('touchstart', (e) => {

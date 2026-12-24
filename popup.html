@@ -7,93 +7,195 @@
   <link href="https://fonts.googleapis.com/css2?family=Assistant:wght@400;600;700&display=swap" rel="stylesheet">
   <style>
     :root {
-      --bg: #f8fafc;
-      --panel: #ffffff;
-      --text: #0f172a;
-      --muted: #64748b;
-      --border: #e2e8f0;
-      --accent: #4f46e5;
-      --accent-hover: #4338ca;
+      --bg: #F7F8FA;
+      --panel: #FFFFFF;
+      --text: #0F172A;
+      --muted: #64748B;
+      --border: #E2E8F0;
+      --accent: #1B3B6F;
+      --accent-hover: #142C54;
+      --accent-subtle: #EDF2F9;
     }
+    * { box-sizing: border-box; }
     body {
-      width: 320px;
+      width: 340px;
       margin: 0;
       font-family: 'Assistant', sans-serif;
       background: var(--bg);
       color: var(--text);
-      padding: 20px;
-      box-sizing: border-box;
+      padding: 16px;
     }
     .header {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 10px;
       border-bottom: 1px solid var(--border);
       padding-bottom: 12px;
-      margin-bottom: 16px;
+      margin-bottom: 14px;
     }
-    .logo-icon {
-      font-size: 20px;
+    .header img {
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
     }
     .title {
-      font-size: 16px;
+      font-size: 15.5px;
       font-weight: 700;
       color: var(--accent);
+      flex: 1;
+    }
+    .shortcut-pill {
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--muted);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 2px 6px;
+      direction: ltr;
     }
     .btn {
-      display: block;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
       width: 100%;
-      padding: 12px;
-      margin-bottom: 12px;
+      padding: 10px 12px;
+      margin-bottom: 8px;
       background: var(--panel);
       border: 1px solid var(--border);
       color: var(--text);
-      text-align: center;
-      border-radius: 8px;
+      border-radius: 10px;
       cursor: pointer;
-      font-size: 14px;
-      font-weight: 600;
-      transition: all 0.15s ease-in-out;
-      box-sizing: border-box;
-      outline: none;
+      font-family: inherit;
+      font-size: 13.5px;
+      font-weight: 700;
+      transition: background 0.15s, border-color 0.15s;
     }
-    .btn:hover {
-      background: var(--bg);
+    .btn:hover:not(:disabled) {
+      background: var(--accent-subtle);
       border-color: var(--accent);
     }
     .btn-primary {
       background: var(--accent);
       border-color: var(--accent);
-      color: white;
+      color: #FFFFFF;
     }
-    .btn-primary:hover {
+    .btn-primary:hover:not(:disabled) {
       background: var(--accent-hover);
       border-color: var(--accent-hover);
     }
     .btn:disabled {
-      opacity: 0.5;
+      opacity: 0.45;
       cursor: not-allowed;
-      background: var(--border);
-      border-color: var(--border);
+    }
+    .drop-area {
+      border: 1.5px dashed var(--border);
+      background: var(--panel);
+      border-radius: 10px;
+      padding: 10px;
+      text-align: center;
+      font-size: 12px;
       color: var(--muted);
+      cursor: pointer;
+      margin-bottom: 10px;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .drop-area:hover, .drop-area.dragover {
+      border-color: var(--accent);
+      background: var(--accent-subtle);
+      color: var(--accent);
+    }
+    .section-title {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--muted);
+      margin: 10px 2px 6px;
+    }
+    .item-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 6px;
+    }
+    .doc-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      padding: 8px 10px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      cursor: pointer;
+      text-align: start;
+      font-family: inherit;
+      font-size: 12.5px;
+      color: var(--text);
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .doc-item:hover {
+      border-color: var(--accent);
+      background: var(--accent-subtle);
+    }
+    .doc-item-name {
+      flex: 1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-weight: 600;
+    }
+    .doc-item-badge {
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--accent);
+      background: var(--accent-subtle);
+      border-radius: 4px;
+      padding: 2px 5px;
+      flex-shrink: 0;
+    }
+    .hint {
+      font-size: 11px;
+      color: var(--muted);
+      margin: 4px 2px 0;
+      line-height: 1.35;
     }
     .footer {
       text-align: center;
-      font-size: 10px;
+      font-size: 10.5px;
       color: var(--muted);
-      margin-top: 16px;
+      margin-top: 12px;
       border-top: 1px solid var(--border);
-      padding-top: 10px;
+      padding-top: 8px;
     }
   </style>
 </head>
 <body>
   <div class="header">
-    <span class="logo-icon">✒️</span>
+    <img src="icons/icon48.png" alt="FreeSign PDF">
     <div class="title" id="app-title">פשוט לחתום</div>
+    <span class="shortcut-pill" title="קיצור מקלדת">Alt+Shift+S</span>
   </div>
-  <button id="sign-current" class="btn btn-primary" disabled>חתום על קובץ ה-PDF הנוכחי</button>
+
+  <button id="sign-current" class="btn btn-primary" disabled>חתום על המסמך בעמוד הנוכחי</button>
   <button id="open-editor" class="btn">פתח את לוח החתימות</button>
+
+  <label class="drop-area" id="popup-drop-area">
+    <span id="popup-drop-label">גרור או בחר PDF, Word, Excel או תמונה</span>
+    <input id="popup-file-input" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,.webp,application/pdf,image/*" style="display:none">
+  </label>
+
+  <div id="page-links-section" style="display:none">
+    <div class="section-title" id="page-links-title">מסמכים שנמצאו בעמוד</div>
+    <div class="item-list" id="page-links-list"></div>
+  </div>
+
+  <div id="downloads-section" style="display:none">
+    <div class="section-title" id="downloads-title">הורדות אחרונות</div>
+    <div class="item-list" id="downloads-list"></div>
+    <div class="hint" id="downloads-hint" style="display:none"></div>
+  </div>
+
   <div class="footer" id="credits-footer">פשוט לחתום ע"י דביר קפלן</div>
   <script src="popup.js"></script>
 </body>

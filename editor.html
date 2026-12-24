@@ -62,10 +62,12 @@
       </div>
 
       <button id="download-pdf" class="btn btn-success" style="display: none;" data-i18n="saveDownloadPdf">💾 שמור והורד PDF</button>
+      <button id="save-as-pdf" class="btn btn-outline" style="display: none;" title="שמור חזרה לקובץ המקורי או בחר תיקייה / ענן">📁 שמור בשם / חזרה</button>
+      <button id="share-pdf" class="btn btn-outline" style="display: none;" title="שתף מסמך חתום">📤 שתף</button>
 
       <label class="btn btn-outline" id="load-file-label">
         <span data-i18n="loadPdf">📂 טען מסמך</span>
-        <input type="file" id="pdf-file-input" accept=".pdf,.doc,.docx,.xls,.xlsx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display: none;">
+        <input type="file" id="pdf-file-input" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,.webp,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,image/*" style="display: none;">
       </label>
     </div>
   </header>
@@ -75,8 +77,8 @@
     <section class="viewport" id="pdf-viewport">
       <div class="drop-zone" id="drop-zone">
         <span class="drop-zone-icon">📄</span>
-        <h3 data-i18n="dropZoneHeader">גרור והשלך מסמך PDF, Word או Excel כאן</h3>
-        <p data-i18n="dropZoneSub">או לחץ על "טען מסמך" בסרגל העליון</p>
+        <h3 data-i18n="dropZoneHeader">גרור והשלך מסמך PDF, Word, Excel או תמונה כאן</h3>
+        <p data-i18n="dropZoneSub">או לחץ על "טען מסמך" בסרגל העליון • Ctrl+V להדבקת תמונה/צילום מסך</p>
       </div>
 
       <!-- Scroll container for multiple pages -->
