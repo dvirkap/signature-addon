@@ -148,4 +148,15 @@ void main() {
       expect(find.text(getStr('trust_one_time_privacy')), findsOneWidget);
     });
   });
+
+  group('Drawing axis-lock cancellation', () {
+    test('shouldCancelAxisLockTimer ignores minor jitter and cancels once scribbling', () {
+      const start = Offset(100, 200);
+      expect(shouldCancelAxisLockTimer(start, const Offset(100, 200)), isFalse);
+      expect(shouldCancelAxisLockTimer(start, const Offset(106, 208)), isFalse); // distance 10 <= 12
+      expect(shouldCancelAxisLockTimer(start, const Offset(112, 200)), isFalse); // distance 12 <= 12
+      expect(shouldCancelAxisLockTimer(start, const Offset(113, 200)), isTrue);  // distance 13 > 12
+      expect(shouldCancelAxisLockTimer(start, const Offset(140, 230)), isTrue);
+    });
+  });
 }

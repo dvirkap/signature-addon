@@ -474,6 +474,12 @@ String getSignatureLabel(File file, String locale) {
   return locale == 'he' ? 'חתימה/חותמת' : 'Signature/Stamp';
 }
 
+const double kAxisLockMoveCancelThreshold = 12.0;
+
+bool shouldCancelAxisLockTimer(Offset start, Offset current) {
+  return (current - start).distance > kAxisLockMoveCancelThreshold;
+}
+
 String formatFileSize(int bytes) {
   if (bytes < 1024) return '$bytes B';
   final kb = bytes / 1024;
@@ -2331,6 +2337,7 @@ class _EditorScreenState extends State<EditorScreen> {
   final Set<int> _activePointerIds = {};
 
   // Horizontal Axis Lock variables
+  bool _straightLineMode = false;
   bool _isAxisLocked = false;
   double? _lockedY; // visual Y locked value
   Offset? _touchStartOffset;
@@ -2692,18 +2699,26 @@ class _EditorScreenState extends State<EditorScreen> {
     final localPos = details.localPosition;
     _touchStartOffset = localPos;
     _isDrawing = true;
-    _isAxisLocked = false;
-    _lockedY = null;
-
     _longPressTimer?.cancel();
-    _longPressTimer = Timer(const Duration(milliseconds: 500), () {
-      if (_isDrawing && mounted) {
-        setState(() {
-          _isAxisLocked = true;
-          _lockedY = _touchStartOffset?.dy;
-        });
-      }
-    });
+    _longPressTimer = null;
+
+    if (_straightLineMode) {
+      _isAxisLocked = true;
+      _lockedY = localPos.dy;
+    } else {
+      _isAxisLocked = false;
+      _lockedY = null;
+      _longPressTimer = Timer(const Duration(milliseconds: 650), () {
+        _longPressTimer = null;
+        if (_isDrawing && mounted) {
+          HapticFeedback.selectionClick();
+          setState(() {
+            _isAxisLocked = true;
+            _lockedY = _touchStartOffset?.dy;
+          });
+        }
+      });
+    }
 
     _addPoint(localPos, isNewSegment: true);
   }
@@ -2712,6 +2727,14 @@ class _EditorScreenState extends State<EditorScreen> {
     if (!_isDrawing || !mounted) return;
 
     Offset localPos = details.localPosition;
+    if (!_isAxisLocked &&
+        _longPressTimer != null &&
+        _touchStartOffset != null &&
+        shouldCancelAxisLockTimer(_touchStartOffset!, localPos)) {
+      _longPressTimer?.cancel();
+      _longPressTimer = null;
+    }
+
     if (_isAxisLocked && _lockedY != null) {
       localPos = Offset(localPos.dx, _lockedY!);
     }
@@ -2721,10 +2744,13 @@ class _EditorScreenState extends State<EditorScreen> {
 
   Future<void> _onDrawingPanEnd(DragEndDetails details) async {
     _longPressTimer?.cancel();
+    _longPressTimer = null;
     if (!_isDrawing) return;
 
     setState(() {
       _isDrawing = false;
+      _isAxisLocked = false;
+      _lockedY = null;
     });
 
     if (_drawingPoints.isEmpty) return;
@@ -3278,6 +3304,34 @@ class _EditorScreenState extends State<EditorScreen> {
                       }
                     });
                   },
+                ),
+              ),
+              const SizedBox(width: 4),
+              Tooltip(
+                message: getStr('straight_line_mode'),
+                child: Material(
+                  color: _straightLineMode ? c.brandPrimarySubtle : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => setState(() => _straightLineMode = !_straightLineMode),
+                    child: Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: _straightLineMode ? c.brandPrimary : c.border,
+                          width: _straightLineMode ? 1.5 : 1,
+                        ),
+                      ),
+                      child: Icon(
+                        Icons.horizontal_rule_rounded,
+                        size: 20,
+                        color: _straightLineMode ? c.brandPrimary : c.textSecondary,
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -6997,7 +7051,7 @@ class DrawingPainter extends CustomPainter {
     // 2. Draw horizontal lock line (dashed) if active
     if (isAxisLocked && lockedY != null) {
       final dashedPaint = Paint()
-        ..color = const Color(0xFF6366F1) // Indigo accent
+        ..color = const Color(0xFF2563EB) // Executive Ink blue guide
         ..strokeWidth = 2.0
         ..style = PaintingStyle.stroke;
 
