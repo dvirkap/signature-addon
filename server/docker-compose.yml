@@ -1,0 +1,14 @@
+version: '3.8'
+
+services:
+  gotenberg-hebrew:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: gotenberg-hebrew-converter
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - GOTENBERG_LOG_LEVEL=info
+      - LIBREOFFICE_AUTO_START=true

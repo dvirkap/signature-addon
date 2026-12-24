@@ -5,10 +5,15 @@
   <title>פשוט לחתום - עריכה וחתימה על PDF</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Assistant:wght@300;400;600;700&family=Caveat:wght@600&family=Pacifico&family=Rubik+Scribble&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Assistant:wght@300;400;600;700&family=Heebo:wght@300;400;600;700&family=Rubik:wght@400;600;700&family=Frank+Ruhl+Libre:wght@400;700&family=David+Libre:wght@400;700&family=Alef:wght@400;700&family=Varela+Round&family=Secular+One&family=Caveat:wght@600&family=Pacifico&family=Rubik+Scribble&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="editor.css">
-  <!-- Load pdf-lib only -->
+  <!-- Offline Libraries for PDF, Word & Excel -->
   <script src="libs/pdf-lib.min.js"></script>
+  <script src="libs/jszip.min.js"></script>
+  <script src="libs/docx-preview.min.js"></script>
+  <script src="libs/xlsx.full.min.js"></script>
+  <script src="libs/html2canvas.min.js"></script>
+  <script src="local_office_engine.js"></script>
 </head>
 <body class="theme-light">
   <!-- Top Bar -->
@@ -50,11 +55,17 @@
         </span>
       </div>
 
+      <div class="control-group zoom-controls" id="zoom-controls" style="display: none;">
+        <button id="zoom-out-btn" class="zoom-btn" title="זום אאוט" type="button">➖</button>
+        <span id="zoom-percent-label" style="font-size: 13px; font-weight: 700; min-width: 45px; text-align: center;">135%</span>
+        <button id="zoom-in-btn" class="zoom-btn" title="זום אין" type="button">➕</button>
+      </div>
+
       <button id="download-pdf" class="btn btn-success" style="display: none;" data-i18n="saveDownloadPdf">💾 שמור והורד PDF</button>
 
       <label class="btn btn-outline" id="load-file-label">
-        <span data-i18n="loadPdf">📂 טען PDF</span>
-        <input type="file" id="pdf-file-input" accept="application/pdf" style="display: none;">
+        <span data-i18n="loadPdf">📂 טען מסמך</span>
+        <input type="file" id="pdf-file-input" accept=".pdf,.doc,.docx,.xls,.xlsx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display: none;">
       </label>
     </div>
   </header>
@@ -64,8 +75,8 @@
     <section class="viewport" id="pdf-viewport">
       <div class="drop-zone" id="drop-zone">
         <span class="drop-zone-icon">📄</span>
-        <h3 data-i18n="dropZoneHeader">גרור והשלך קובץ PDF כאן</h3>
-        <p data-i18n="dropZoneSub">או לחץ על "טען PDF" בסרגל העליון</p>
+        <h3 data-i18n="dropZoneHeader">גרור והשלך מסמך PDF, Word או Excel כאן</h3>
+        <p data-i18n="dropZoneSub">או לחץ על "טען מסמך" בסרגל העליון</p>
       </div>
 
       <!-- Scroll container for multiple pages -->
@@ -80,6 +91,7 @@
         <div class="sidebar-tabs">
           <button class="tab-btn active" id="tab-my-signatures" data-i18n="mySignatures">החתימות שלי</button>
           <button class="tab-btn" id="tab-new-signature" data-i18n="newSignature">חתימה חדשה</button>
+          <button class="tab-btn" id="tab-page-manager" data-i18n="pageManager">ניהול דפים</button>
         </div>
 
         <div class="tab-content" id="content-my-signatures">
@@ -199,7 +211,20 @@
                 <label for="upload-name" data-i18n="sigNameLabel">שם החתימה:</label>
                 <input type="text" id="upload-name" data-i18n-placeholder="uploadNamePlaceholder" placeholder='לדוגמה: "חתימה סרוקה"'>
               </div>
-              <button class="btn btn-primary w-full" id="btn-save-upload" data-i18n="saveBtn">שמור חתימה</button>
+              <div class="btn-group" style="margin-top: 15px; display: flex; gap: 10px;">
+                <button class="btn btn-outline" id="btn-cancel-upload" data-i18n="cancelBtn" type="button" style="flex: 1;">ביטול</button>
+                <button class="btn btn-primary" id="btn-save-upload" data-i18n="saveBtn" type="button" style="flex: 2;">שמור חתימה</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Mode: Page Manager -->
+        <div class="tab-content" id="content-page-manager" style="display: none;">
+          <div class="page-manager-container">
+            <p class="pm-info" data-i18n="pmInfo">סדר מחדש בגרירה/חיצים, או בצע סיבוב ומחיקה:</p>
+            <div class="pm-thumbnails-list" id="pm-thumbnails-list">
+              <!-- Thumbnails will be rendered here dynamically -->
             </div>
           </div>
         </div>
@@ -212,7 +237,66 @@
     </aside>
   </main>
 
+  <!-- Floating Action Toolbar for Drawing/Signing modes -->
+  <div class="floating-toolbar" id="floating-toolbar" style="display: none;">
+    <div class="toolbar-section">
+      <button class="tool-btn active" id="tool-select" title="בחירה והזזה (Select & Sign)">
+        <span class="tool-icon">🖱️</span>
+        <span class="tool-text" data-i18n="toolSelect">בחירה</span>
+      </button>
+      <button class="tool-btn" id="tool-pencil" title="ציור חופשי (Pencil Pro)">
+        <span class="tool-icon">✏️</span>
+        <span class="tool-text" data-i18n="toolPencil">עיפרון Pro</span>
+      </button>
+      <button class="tool-btn" id="tool-eraser" title="מחק לבן (Eraser Pro)">
+        <span class="tool-icon">🧹</span>
+        <span class="tool-text" data-i18n="toolEraser">מחק Pro</span>
+      </button>
+    </div>
+    
+    <!-- Pencil/Eraser Options Popover -->
+    <div class="tool-options-popover" id="tool-options-popover" style="display: none;">
+      <!-- Pencil Settings -->
+      <div class="popover-group" id="popover-pencil-settings">
+        <label data-i18n="brushColor">צבע מברשת:</label>
+        <div class="brush-color-picker">
+          <button class="brush-color-dot active" data-color="#000000" style="background-color: #000000;"></button>
+          <button class="brush-color-dot" data-color="#4f46e5" style="background-color: #4f46e5;"></button>
+          <button class="brush-color-dot" data-color="#ef4444" style="background-color: #ef4444;"></button>
+          <button class="brush-color-dot" data-color="#10b981" style="background-color: #10b981;"></button>
+          <button class="brush-color-dot" data-color="#f59e0b" style="background-color: #f59e0b;"></button>
+          <button class="brush-color-dot custom-picker-btn" id="brush-color-custom-btn" title="צבע מותאם אישית">🎨</button>
+          <input type="color" id="brush-color-custom" style="display: none;">
+          <button class="eyedropper-btn" id="eyedropper-btn" title="דוגם צבע">🧪</button>
+        </div>
+      </div>
+      
+      <!-- Brush/Eraser Size Settings -->
+      <div class="popover-group">
+        <div class="size-slider-wrapper">
+          <span data-i18n="brushSize">עובי:</span>
+          <input type="range" id="brush-size" min="1" max="40" value="4">
+          <span id="brush-size-val">4</span>
+        </div>
+      </div>
+
+      <!-- Eraser Shape Settings -->
+      <div class="popover-group" id="popover-eraser-shape" style="display: none;">
+        <label data-i18n="eraserShape">צורת מחק:</label>
+        <div class="eraser-shape-picker">
+          <button class="shape-btn active" id="shape-square" data-shape="square" data-i18n="shapeSquare">ריבוע</button>
+          <button class="shape-btn" id="shape-circle" data-shape="circle" data-i18n="shapeCircle">עיגול</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Axis Lock Indicators -->
+  <div class="axis-lock-line" id="axis-lock-line" style="display: none;"></div>
+  <div class="axis-lock-badge" id="axis-lock-badge" style="display: none;">🔒</div>
+
   <script src="translations.js"></script>
+  <script src="office_converter.js"></script>
   <script src="editor.js"></script>
 </body>
 </html>

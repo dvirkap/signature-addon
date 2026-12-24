@@ -39,11 +39,13 @@ class PageItem {
 class PageEditorScreen extends StatefulWidget {
   final Uint8List pdfBytes;
   final bool isPro;
+  final List<Uint8List>? initialSharedImages;
 
   const PageEditorScreen({
     super.key,
     required this.pdfBytes,
     required this.isPro,
+    this.initialSharedImages,
   });
 
   @override
@@ -92,6 +94,47 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
 
   Future<void> _loadPdfData() async {
     try {
+      if (widget.initialSharedImages != null && widget.initialSharedImages!.isNotEmpty) {
+        _originalDoc = sf.PdfDocument(); // Initialize to empty document to avoid LateInitializationError during dispose
+        final List<PageItem> items = [];
+        for (int i = 0; i < widget.initialSharedImages!.length; i++) {
+          final bytes = widget.initialSharedImages![i];
+          
+          // 1. Detect corners automatically
+          final corners = await DocumentScanEditorScreen.detectCorners(bytes);
+          
+          // 2. Process image with default enhancement filter
+          final processedBytes = await DocumentScanEditorScreen.processImage(
+            bytes: bytes,
+            rotation: 0,
+            filter: 'enhanced',
+            corners: corners,
+          );
+          
+          final sf.PdfBitmap bitmap = sf.PdfBitmap(processedBytes);
+          final double imgW = bitmap.width.toDouble();
+          final double imgH = bitmap.height.toDouble();
+          final Size pageSize = (imgW > imgH)
+              ? const Size(842, 595)
+              : const Size(595, 842);
+
+          items.add(PageItem(
+            originalIndex: -1,
+            imageBytes: processedBytes,
+            size: pageSize,
+            scanOriginalBytes: bytes,
+            scanCorners: corners,
+            scanFilter: 'enhanced',
+            scanRotation: 0,
+          ));
+        }
+        setState(() {
+          _pages = items;
+          _isLoading = false;
+        });
+        return;
+      }
+
       _originalDoc = sf.PdfDocument(inputBytes: widget.pdfBytes);
       final List<PageItem> items = [];
       for (int i = 0; i < _originalDoc.pages.count; i++) {
@@ -557,11 +600,16 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
 
     return Card(
       key: ValueKey(item),
-      elevation: 2,
-      margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+      elevation: 1,
+      margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: BorderSide(color: Colors.grey[200]!, width: 1),
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(
+          color: Theme.of(context).brightness == Brightness.dark
+              ? const Color(0xFF334155)
+              : const Color(0xFFEEF2F6),
+          width: 1.2,
+        ),
       ),
       child: Padding(
         padding: const EdgeInsets.all(8.0),

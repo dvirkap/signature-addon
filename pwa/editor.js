@@ -540,7 +540,81 @@ function initDropZone() {
   dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('dragover'); if(e.dataTransfer.files.length) loadPdfFile(e.dataTransfer.files[0]); });
 }
 
-function loadPdfFile(file) {
+async function loadPdfFile(file) {
+  const fileName = file.name || 'document';
+  
+  if (typeof LocalOfficeEngine !== 'undefined' && LocalOfficeEngine.isOfficeFile(fileName)) {
+    const fileInfo = document.getElementById('file-info');
+    if (fileInfo) {
+      fileInfo.innerHTML = `<span style="color:var(--accent-color); font-weight:bold;">⏳ מעבד מסמך (${fileName}) מקומית במכשיר...</span>`;
+    }
+    
+    const dz = document.getElementById('drop-zone');
+    const origDzContent = dz ? dz.innerHTML : '';
+    if (dz) {
+      dz.innerHTML = `
+        <span class="drop-zone-icon">⚡</span>
+        <h3 id="local-convert-status">ממיר את מסמך ה-Office ל-PDF במכשיר...</h3>
+        <p>100% מקומי ללא אינטרנט • פונטים ועברית מלאה (RTL)</p>
+      `;
+    }
+
+    try {
+      const statusEl = document.getElementById('local-convert-status');
+      const onProgress = msg => {
+        if (statusEl) statusEl.textContent = msg;
+        if (fileInfo) fileInfo.innerHTML = `<span style="color:var(--accent-color); font-weight:bold;">⏳ ${msg}</span>`;
+      };
+
+      const pdfData = await LocalOfficeEngine.convertToPdf(file, fileName, onProgress);
+      const dotIdx = fileName.lastIndexOf('.');
+      const baseName = dotIdx !== -1 ? fileName.substring(0, dotIdx) : fileName;
+      pdfFileName = `${baseName}.pdf`;
+      pdfBytes = new Uint8Array(pdfData);
+      renderPdf();
+    } catch (e) {
+      console.error("Local Office conversion error:", e);
+      alert('שגיאה בהמרת המסמך ל-PDF: ' + (e.message || e));
+      if (dz) {
+        dz.innerHTML = origDzContent;
+      }
+    }
+    return;
+  }
+
+  if (typeof OfficeConverter !== 'undefined' && OfficeConverter.isOfficeFile(fileName)) {
+    const fileInfo = document.getElementById('file-info');
+    if (fileInfo) {
+      fileInfo.innerHTML = `<span style="color:var(--accent-color); font-weight:bold;">⏳ ממיר מסמך (${fileName}) ל-PDF...</span>`;
+    }
+    
+    const dz = document.getElementById('drop-zone');
+    const origDzContent = dz ? dz.innerHTML : '';
+    if (dz) {
+      dz.innerHTML = `
+        <span class="drop-zone-icon">⚙️</span>
+        <h3>ממיר את מסמך ה-Office ל-PDF...</h3>
+        <p>שומר על פונטים וכיווניות עברית מלאה (RTL)</p>
+      `;
+    }
+
+    try {
+      const pdfArrayBuffer = await OfficeConverter.convertToPdf(file, fileName);
+      const dotIdx = fileName.lastIndexOf('.');
+      const baseName = dotIdx !== -1 ? fileName.substring(0, dotIdx) : fileName;
+      pdfFileName = `${baseName}.pdf`;
+      pdfBytes = new Uint8Array(pdfArrayBuffer);
+      renderPdf();
+    } catch (e) {
+      console.error("Office conversion error:", e);
+      alert('שגיאה בהמרת המסמך ל-PDF: ' + (e.message || e));
+      if (dz) {
+        dz.innerHTML = origDzContent;
+      }
+    }
+    return;
+  }
+
   pdfFileName = file.name;
   const reader = new FileReader();
   reader.onload = e => { pdfBytes = new Uint8Array(e.target.result); renderPdf(); };

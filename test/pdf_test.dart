@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
 import 'dart:ui';
+import 'dart:io';
 
 void main() {
   test('Syncfusion PDF mixed orientations compile test', () {
@@ -101,16 +102,51 @@ void main() {
     // Set rotation before add
     sec2.pageSettings.rotate = sourcePage.rotation;
     final page2 = sec2.pages.add();
-    page2.graphics.drawPdfTemplate(template, Offset.zero, sourcePage.size);
-
     final bytes2 = doc2.saveSync();
     doc2.dispose();
     loadedDoc.dispose();
 
-    // 3. Verify copied page rotation
     final reloadedDoc = sf.PdfDocument(inputBytes: bytes2);
     print('RELOADED COPIED PAGE ROTATION: ${reloadedDoc.pages[0].rotation}');
     print('RELOADED COPIED PAGE SIZE: ${reloadedDoc.pages[0].size}');
+    print('RELOADED COPIED PAGE CLIENT SIZE: ${reloadedDoc.pages[0].getClientSize()}');
     reloadedDoc.dispose();
   });
+
+  test('Syncfusion PDF margins on loaded PDF test', () {
+    // 1. Create a PDF with default margins (default margins in Syncfusion are top/bottom/left/right = 40pt!)
+    final sf.PdfDocument doc1 = sf.PdfDocument();
+    final page1 = doc1.pages.add(); // Uses default section margins!
+    print('DOC1 DEFAULT SECTION MARGINS: left=${doc1.sections![0].pageSettings.margins.left}, top=${doc1.sections![0].pageSettings.margins.top}');
+    print('DOC1 PAGE1 SIZE: ${page1.size}');
+    print('DOC1 PAGE1 CLIENT SIZE: ${page1.getClientSize()}');
+    final bytes1 = doc1.saveSync();
+    doc1.dispose();
+
+    // 2. Reload doc1 and check loaded page margins and client size
+    final reloadedDoc = sf.PdfDocument(inputBytes: bytes1);
+    final loadedPage = reloadedDoc.pages[0];
+    print('RELOADED PAGE SIZE: ${loadedPage.size}');
+    print('RELOADED PAGE CLIENT SIZE: ${loadedPage.getClientSize()}');
+    print('RELOADED SECTION COUNT: ${reloadedDoc.sections?.count}');
+    if (reloadedDoc.sections != null && reloadedDoc.sections!.count > 0) {
+      print('RELOADED SECTION 0 MARGINS: left=${reloadedDoc.sections![0].pageSettings.margins.left}, top=${reloadedDoc.sections![0].pageSettings.margins.top}');
+    }
+    reloadedDoc.dispose();
+  });
+
+  test('Inspect user test_doc.pdf', () {
+    final file = File('test_doc.pdf');
+    if (!file.existsSync()) {
+      print('test_doc.pdf not found');
+      return;
+    }
+    final bytes = file.readAsBytesSync();
+    final doc = sf.PdfDocument(inputBytes: bytes);
+    print('USER DOC PAGE COUNT: ${doc.pages.count}');
+    final page = doc.pages[2];
+    print('PAGE 2 (page 3) size: ${page.size}');
+    doc.dispose();
+  });
 }
+

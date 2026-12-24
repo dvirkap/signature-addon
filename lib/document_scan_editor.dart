@@ -35,6 +35,24 @@ class DocumentScanEditorScreen extends StatefulWidget {
     this.initialRotation,
   });
 
+  static Future<List<Offset>> detectCorners(Uint8List bytes) {
+    return compute(_DocumentScanEditorScreenState._detectCornersIsolate, bytes);
+  }
+
+  static Future<Uint8List> processImage({
+    required Uint8List bytes,
+    required int rotation,
+    required String filter,
+    required List<Offset> corners,
+  }) {
+    return compute(_DocumentScanEditorScreenState._processImageIsolate, {
+      'bytes': bytes,
+      'rotation': rotation,
+      'filter': filter,
+      'corners': corners,
+    });
+  }
+
   @override
   State<DocumentScanEditorScreen> createState() => _DocumentScanEditorScreenState();
 }
@@ -47,10 +65,10 @@ class _DocumentScanEditorScreenState extends State<DocumentScanEditorScreen> {
 
   // 4 corners, normalized (0.0 to 1.0)
   List<Offset> _corners = [
-    const Offset(0.05, 0.05), // TL
-    const Offset(0.95, 0.05), // TR
-    const Offset(0.05, 0.95), // BL
-    const Offset(0.95, 0.95), // BR
+    const Offset(0.0, 0.0), // TL
+    const Offset(1.0, 0.0), // TR
+    const Offset(0.0, 1.0), // BL
+    const Offset(1.0, 1.0), // BR
   ];
 
   int _activeCorner = -1; // 0: TL, 1: TR, 2: BL, 3: BR
@@ -91,14 +109,27 @@ class _DocumentScanEditorScreenState extends State<DocumentScanEditorScreen> {
       final size = await compute(_decodeSizeIsolate, widget.imageBytes);
       _imageSize = size;
       final detected = await compute(_detectCornersIsolate, widget.imageBytes);
-      setState(() {
-        _corners = detected;
-        _isLoading = false;
-      });
+      if (mounted) {
+        setState(() {
+          _corners = detected;
+          _isLoading = false;
+        });
+      }
     } catch (e) {
       debugPrint('Error running corner detection: $e');
-      setState(() => _isLoading = false);
+      if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  void _resetToFullImage() {
+    setState(() {
+      _corners = [
+        const Offset(0.0, 0.0), // TL
+        const Offset(1.0, 0.0), // TR
+        const Offset(0.0, 1.0), // BL
+        const Offset(1.0, 1.0), // BR
+      ];
+    });
   }
 
   static List<Offset> _detectCornersIsolate(Uint8List bytes) {
@@ -106,10 +137,10 @@ class _DocumentScanEditorScreenState extends State<DocumentScanEditorScreen> {
       final img.Image? decoded = img.decodeImage(bytes);
       if (decoded == null) {
         return const [
-          Offset(0.05, 0.05),
-          Offset(0.95, 0.05),
-          Offset(0.05, 0.95),
-          Offset(0.95, 0.95),
+          Offset(0.0, 0.0),
+          Offset(1.0, 0.0),
+          Offset(0.0, 1.0),
+          Offset(1.0, 1.0),
         ];
       }
       final img.Image small = img.copyResize(decoded, width: 320);
@@ -123,10 +154,10 @@ class _DocumentScanEditorScreenState extends State<DocumentScanEditorScreen> {
       return detectDocumentCorners(grayBytes, w, h, w);
     } catch (_) {
       return const [
-        Offset(0.05, 0.05),
-        Offset(0.95, 0.05),
-        Offset(0.05, 0.95),
-        Offset(0.95, 0.95),
+        Offset(0.0, 0.0),
+        Offset(1.0, 0.0),
+        Offset(0.0, 1.0),
+        Offset(1.0, 1.0),
       ];
     }
   }
@@ -156,102 +187,115 @@ class _DocumentScanEditorScreenState extends State<DocumentScanEditorScreen> {
       image = img.copyRotate(image, angle: 270);
     }
 
-    final int w = image.width;
-    final int h = image.height;
+    // Check if corners cover the full image (skip expensive warp)
+    final bool isFullRect = (corners[0].dx <= 0.03 && corners[0].dy <= 0.03) &&
+        (corners[1].dx >= 0.97 && corners[1].dy <= 0.03) &&
+        (corners[2].dx <= 0.03 && corners[2].dy >= 0.97) &&
+        (corners[3].dx >= 0.97 && corners[3].dy >= 0.97);
 
     img.Image warped;
 
-    // Scale corners to absolute coordinates
-    final p0 = Offset(corners[0].dx * w, corners[0].dy * h); // TL
-    final p1 = Offset(corners[1].dx * w, corners[1].dy * h); // TR
-    final p2 = Offset(corners[2].dx * w, corners[2].dy * h); // BL
-    final p3 = Offset(corners[3].dx * w, corners[3].dy * h); // BR
+    if (isFullRect) {
+      warped = image;
+    } else {
+      // Downscale oversized image before pixel-by-pixel perspective math for smooth performance
+      if (image.width > 1600 || image.height > 2200) {
+        final double scale = min(1600.0 / image.width, 2200.0 / image.height);
+        image = img.copyResize(image, width: (image.width * scale).round(), height: (image.height * scale).round());
+      }
+      final int curW = image.width;
+      final int curH = image.height;
 
-    // Compute target width/height
-    final double widthTop = (p1 - p0).distance;
-    final double widthBottom = (p3 - p2).distance;
-    final double heightLeft = (p2 - p0).distance;
-    final double heightRight = (p3 - p1).distance;
+      // Scale corners to absolute coordinates
+      final p0 = Offset(corners[0].dx * curW, corners[0].dy * curH); // TL
+      final p1 = Offset(corners[1].dx * curW, corners[1].dy * curH); // TR
+      final p2 = Offset(corners[2].dx * curW, corners[2].dy * curH); // BL
+      final p3 = Offset(corners[3].dx * curW, corners[3].dy * curH); // BR
 
-    int targetW = max(widthTop, widthBottom).round().clamp(100, 2000);
-    int targetH = max(heightLeft, heightRight).round().clamp(100, 2000);
+      // Compute target width/height
+      final double widthTop = (p1 - p0).distance;
+      final double widthBottom = (p3 - p2).distance;
+      final double heightLeft = (p2 - p0).distance;
+      final double heightRight = (p3 - p1).distance;
 
-    // Keep resolution within high-quality but performant bounds
-    if (targetW > 1400) {
-      final scale = 1400.0 / targetW;
-      targetW = 1400;
-      targetH = (targetH * scale).round();
-    }
+      int targetW = max(widthTop, widthBottom).round().clamp(100, 1600);
+      int targetH = max(heightLeft, heightRight).round().clamp(100, 2200);
 
-    warped = img.Image(width: targetW, height: targetH);
+      if (targetW > 1400) {
+        final scale = 1400.0 / targetW;
+        targetW = 1400;
+        targetH = (targetH * scale).round();
+      }
 
-    final hCoeffs = getPerspectiveTransform(
-      0.0, 0.0,
-      targetW.toDouble(), 0.0,
-      0.0, targetH.toDouble(),
-      targetW.toDouble(), targetH.toDouble(),
-      p0.dx, p0.dy,
-      p1.dx, p1.dy,
-      p2.dx, p2.dy,
-      p3.dx, p3.dy,
-    );
+      warped = img.Image(width: targetW, height: targetH);
 
-    if (hCoeffs != null) {
-      final double h00 = hCoeffs[0], h01 = hCoeffs[1], h02 = hCoeffs[2];
-      final double h10 = hCoeffs[3], h11 = hCoeffs[4], h12 = hCoeffs[5];
-      final double h20 = hCoeffs[6], h21 = hCoeffs[7];
+      final hCoeffs = getPerspectiveTransform(
+        0.0, 0.0,
+        targetW.toDouble(), 0.0,
+        0.0, targetH.toDouble(),
+        targetW.toDouble(), targetH.toDouble(),
+        p0.dx, p0.dy,
+        p1.dx, p1.dy,
+        p2.dx, p2.dy,
+        p3.dx, p3.dy,
+      );
 
-      for (int y = 0; y < targetH; y++) {
-        for (int x = 0; x < targetW; x++) {
-          final double den = h20 * x + h21 * y + 1.0;
-          final double sx = (h00 * x + h01 * y + h02) / den;
-          final double sy = (h10 * x + h11 * y + h12) / den;
+      if (hCoeffs != null) {
+        final double h00 = hCoeffs[0], h01 = hCoeffs[1], h02 = hCoeffs[2];
+        final double h10 = hCoeffs[3], h11 = hCoeffs[4], h12 = hCoeffs[5];
+        final double h20 = hCoeffs[6], h21 = hCoeffs[7];
 
-          if (sx >= 0 && sx < w && sy >= 0 && sy < h) {
-            // Bilinear interpolation
-            final int x0 = sx.floor();
-            final int y0 = sy.floor();
-            final int x1 = (x0 + 1).clamp(0, w - 1);
-            final int y1 = (y0 + 1).clamp(0, h - 1);
+        for (int y = 0; y < targetH; y++) {
+          for (int x = 0; x < targetW; x++) {
+            final double den = h20 * x + h21 * y + 1.0;
+            final double sx = (h00 * x + h01 * y + h02) / den;
+            final double sy = (h10 * x + h11 * y + h12) / den;
 
-            final double dx = sx - x0;
-            final double dy = sy - y0;
+            if (sx >= 0 && sx < curW && sy >= 0 && sy < curH) {
+              final int x0 = sx.floor();
+              final int y0 = sy.floor();
+              final int x1 = (x0 + 1).clamp(0, curW - 1);
+              final int y1 = (y0 + 1).clamp(0, curH - 1);
 
-            final p00 = image.getPixel(x0, y0);
-            final p10 = image.getPixel(x1, y0);
-            final p01 = image.getPixel(x0, y1);
-            final p11 = image.getPixel(x1, y1);
+              final double dx = sx - x0;
+              final double dy = sy - y0;
 
-            final double r = (1 - dx) * (1 - dy) * p00.r +
-                             dx * (1 - dy) * p10.r +
-                             (1 - dx) * dy * p01.r +
-                             dx * dy * p11.r;
+              final p00 = image.getPixel(x0, y0);
+              final p10 = image.getPixel(x1, y0);
+              final p01 = image.getPixel(x0, y1);
+              final p11 = image.getPixel(x1, y1);
 
-            final double g = (1 - dx) * (1 - dy) * p00.g +
-                             dx * (1 - dy) * p10.g +
-                             (1 - dx) * dy * p01.g +
-                             dx * dy * p11.g;
+              final double r = (1 - dx) * (1 - dy) * p00.r +
+                               dx * (1 - dy) * p10.r +
+                               (1 - dx) * dy * p01.r +
+                               dx * dy * p11.r;
 
-            final double b = (1 - dx) * (1 - dy) * p00.b +
-                             dx * (1 - dy) * p10.b +
-                             (1 - dx) * dy * p01.b +
-                             dx * dy * p11.b;
+              final double g = (1 - dx) * (1 - dy) * p00.g +
+                               dx * (1 - dy) * p10.g +
+                               (1 - dx) * dy * p01.g +
+                               dx * dy * p11.g;
 
-            final double a = (1 - dx) * (1 - dy) * p00.a +
-                             dx * (1 - dy) * p10.a +
-                             (1 - dx) * dy * p01.a +
-                             dx * dy * p11.a;
+              final double b = (1 - dx) * (1 - dy) * p00.b +
+                               dx * (1 - dy) * p10.b +
+                               (1 - dx) * dy * p01.b +
+                               dx * dy * p11.b;
 
-            final targetPixel = warped.getPixel(x, y);
-            targetPixel.r = r.round();
-            targetPixel.g = g.round();
-            targetPixel.b = b.round();
-            targetPixel.a = a.round();
+              final double a = (1 - dx) * (1 - dy) * p00.a +
+                               dx * (1 - dy) * p10.a +
+                               (1 - dx) * dy * p01.a +
+                               dx * dy * p11.a;
+
+              final targetPixel = warped.getPixel(x, y);
+              targetPixel.r = r.round();
+              targetPixel.g = g.round();
+              targetPixel.b = b.round();
+              targetPixel.a = a.round();
+            }
           }
         }
+      } else {
+        warped = image;
       }
-    } else {
-      warped = image;
     }
 
     // 3. Filters
@@ -263,7 +307,7 @@ class _DocumentScanEditorScreenState extends State<DocumentScanEditorScreen> {
       warped = img.adjustColor(warped, brightness: 1.15);
     }
 
-    return Uint8List.fromList(img.encodeJpg(warped, quality: 80));
+    return Uint8List.fromList(img.encodeJpg(warped, quality: 82));
   }
 
   Future<void> _processAndConfirm() async {
@@ -275,22 +319,26 @@ class _DocumentScanEditorScreenState extends State<DocumentScanEditorScreen> {
         'filter': _filter,
         'corners': _corners,
       });
-      Navigator.pop(
-        context,
-        ScanEditorResult(
-          processedBytes: processedBytes,
-          originalBytes: widget.imageBytes,
-          corners: _corners,
-          filter: _filter,
-          rotation: _rotation,
-        ),
-      );
+      if (mounted) {
+        Navigator.pop(
+          context,
+          ScanEditorResult(
+            processedBytes: processedBytes,
+            originalBytes: widget.imageBytes,
+            corners: _corners,
+            filter: _filter,
+            rotation: _rotation,
+          ),
+        );
+      }
     } catch (e) {
       debugPrint('Error processing scanned document: $e');
-      setState(() => _isLoading = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error: $e')),
-      );
+      if (mounted) {
+        setState(() => _isLoading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error: $e')),
+        );
+      }
     }
   }
 
@@ -321,48 +369,66 @@ class _DocumentScanEditorScreenState extends State<DocumentScanEditorScreen> {
   @override
   Widget build(BuildContext context) {
     final isRtl = appLanguage.value == 'he';
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final theme = Theme.of(context);
+
     return Directionality(
       textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
-        backgroundColor: const Color(0xFF1E293B),
+        backgroundColor: theme.scaffoldBackgroundColor,
         appBar: AppBar(
-          backgroundColor: const Color(0xFF0F172A),
-          title: Text(
-            getStr('scan_editor_title'),
-            style: const TextStyle(color: Colors.white),
-          ),
+          title: Text(getStr('scan_editor_title')),
           centerTitle: true,
-          iconTheme: const IconThemeData(color: Colors.white),
           actions: [
             IconButton(
-              icon: const Icon(Icons.check, color: Color(0xFF10B981)),
+              icon: const Icon(Icons.check, color: Color(0xFF10B981), size: 28),
               onPressed: _isLoading ? null : _processAndConfirm,
+              tooltip: getStr('save'),
             ),
           ],
         ),
-        body: _isLoading
-            ? const Center(child: CircularProgressIndicator(color: Colors.white))
-            : SafeArea(
-                child: Column(
-                  children: [
-                    // Top quick actions
-                    Container(
-                      color: const Color(0xFF0F172A),
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                        children: [
-                          IconButton(
-                            icon: const Icon(Icons.rotate_right, color: Colors.white),
-                            onPressed: _rotateClockwise,
-                            tooltip: getStr('rotate'),
-                          ),
-                          _buildFilterButton('original', getStr('filter_original')),
-                          _buildFilterButton('bw', getStr('filter_bw')),
-                          _buildFilterButton('enhanced', getStr('filter_magic')),
-                        ],
+        body: SafeArea(
+          child: Stack(
+            children: [
+              Column(
+                children: [
+                  // Top quick actions
+                  Container(
+                    margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.surface,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: isDark ? const Color(0xFF334155) : const Color(0xFFEEF2F6),
                       ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(isDark ? 0.2 : 0.04),
+                          blurRadius: 10,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
                     ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        IconButton(
+                          icon: Icon(Icons.rotate_right_rounded, color: theme.colorScheme.primary),
+                          onPressed: _rotateClockwise,
+                          tooltip: getStr('rotate'),
+                        ),
+                        IconButton(
+                          icon: Icon(Icons.fullscreen_rounded, color: theme.colorScheme.primary),
+                          onPressed: _resetToFullImage,
+                          tooltip: isRtl ? 'בחר את כל התמונה' : 'Select Full Image',
+                        ),
+                        _buildFilterButton('original', getStr('filter_original')),
+                        _buildFilterButton('bw', getStr('filter_bw')),
+                        _buildFilterButton('enhanced', getStr('filter_magic')),
+                      ],
+                    ),
+                  ),
                     // Interactive Cropping Workspace
                     Expanded(
                       child: Padding(
@@ -400,35 +466,40 @@ class _DocumentScanEditorScreenState extends State<DocumentScanEditorScreen> {
                                         final double rx = ((localPos.dx - visibleRect.left) / visibleRect.width).clamp(0.0, 1.0);
                                         final double ry = ((localPos.dy - visibleRect.top) / visibleRect.height).clamp(0.0, 1.0);
 
-                                        // Find closest corner
-                                        int closestIndex = 0;
+                                        final double w = visibleRect.width;
+                                        final double h = visibleRect.height;
+                                        int closestIndex = -1;
                                         double minDistance = double.infinity;
+
                                         for (int i = 0; i < 4; i++) {
-                                          final dx = rx - _corners[i].dx;
-                                          final dy = ry - _corners[i].dy;
-                                          final dist = sqrt(dx * dx + dy * dy);
-                                          if (dist < minDistance) {
+                                          final double cx = visibleRect.left + _corners[i].dx * w;
+                                          final double cy = visibleRect.top + _corners[i].dy * h;
+                                          final double dist = (Offset(cx, cy) - localPos).distance;
+
+                                          if (dist < 44.0 && dist < minDistance) {
                                             minDistance = dist;
                                             closestIndex = i;
                                           }
                                         }
 
-                                        setState(() {
-                                          _activeCorner = closestIndex;
-                                        });
+                                        if (closestIndex != -1) {
+                                          setState(() {
+                                            _activeCorner = closestIndex;
+                                            _corners[closestIndex] = Offset(rx, ry);
+                                          });
+                                        }
                                       },
                                       onPanUpdate: (details) {
+                                        if (_activeCorner == -1) return;
                                         final RenderBox box = context.findRenderObject() as RenderBox;
                                         final localPos = box.globalToLocal(details.globalPosition);
 
                                         final double rx = ((localPos.dx - visibleRect.left) / visibleRect.width).clamp(0.0, 1.0);
                                         final double ry = ((localPos.dy - visibleRect.top) / visibleRect.height).clamp(0.0, 1.0);
 
-                                        if (_activeCorner != -1) {
-                                          setState(() {
-                                            _corners[_activeCorner] = Offset(rx, ry);
-                                          });
-                                        }
+                                        setState(() {
+                                          _corners[_activeCorner] = Offset(rx, ry);
+                                        });
                                       },
                                       onPanEnd: (_) {
                                         setState(() {
@@ -453,21 +524,50 @@ class _DocumentScanEditorScreenState extends State<DocumentScanEditorScreen> {
                     ),
                   ],
                 ),
-              ),
-      ),
-    );
-  }
+                if (_isLoading)
+                  Container(
+                    color: Colors.black45,
+                    child: Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.surface,
+                          borderRadius: BorderRadius.circular(16),
+                          boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 10)],
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            CircularProgressIndicator(color: theme.colorScheme.primary),
+                            const SizedBox(height: 12),
+                            Text(
+                              isRtl ? 'מעבד דף...' : 'Processing page...',
+                              style: const TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
 
   Widget _buildFilterButton(String type, String label) {
     final bool isSelected = _filter == type;
+    final theme = Theme.of(context);
     return TextButton(
       style: TextButton.styleFrom(
-        foregroundColor: isSelected ? Colors.indigoAccent[100] : Colors.white70,
-        backgroundColor: isSelected ? Colors.indigo[900] : Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        foregroundColor: isSelected ? Colors.white : theme.colorScheme.onSurface,
+        backgroundColor: isSelected ? theme.colorScheme.primary : Colors.transparent,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
       onPressed: () => setState(() => _filter = type),
-      child: Text(label),
+      child: Text(label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
     );
   }
 }

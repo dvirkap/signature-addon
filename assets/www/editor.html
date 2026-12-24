@@ -5,10 +5,15 @@
   <title>פשוט לחתום - עריכה וחתימה על PDF</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Assistant:wght@300;400;600;700&family=Caveat:wght@600&family=Pacifico&family=Rubik+Scribble&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Assistant:wght@300;400;600;700&family=Heebo:wght@300;400;600;700&family=Rubik:wght@400;600;700&family=Frank+Ruhl+Libre:wght@400;700&family=David+Libre:wght@400;700&family=Alef:wght@400;700&family=Varela+Round&family=Secular+One&family=Caveat:wght@600&family=Pacifico&family=Rubik+Scribble&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="editor.css">
-  <!-- Load pdf-lib only -->
+  <!-- Offline Libraries for PDF, Word & Excel -->
   <script src="libs/pdf-lib.min.js"></script>
+  <script src="libs/jszip.min.js"></script>
+  <script src="libs/docx-preview.min.js"></script>
+  <script src="libs/xlsx.full.min.js"></script>
+  <script src="libs/html2canvas.min.js"></script>
+  <script src="local_office_engine.js"></script>
 </head>
 <body class="theme-light">
   <!-- Top Bar -->
@@ -53,8 +58,8 @@
       <button id="download-pdf" class="btn btn-success" style="display: none;" data-i18n="saveDownloadPdf">💾 שמור והורד PDF</button>
 
       <label class="btn btn-outline" id="load-file-label">
-        <span data-i18n="loadPdf">📂 טען PDF</span>
-        <input type="file" id="pdf-file-input" accept="application/pdf" style="display: none;">
+        <span data-i18n="loadPdf">📂 טען מסמך</span>
+        <input type="file" id="pdf-file-input" accept=".pdf,.doc,.docx,.xls,.xlsx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display: none;">
       </label>
     </div>
   </header>
@@ -64,8 +69,8 @@
     <section class="viewport" id="pdf-viewport">
       <div class="drop-zone" id="drop-zone">
         <span class="drop-zone-icon">📄</span>
-        <h3 data-i18n="dropZoneHeader">גרור והשלך קובץ PDF כאן</h3>
-        <p data-i18n="dropZoneSub">או לחץ על "טען PDF" בסרגל העליון</p>
+        <h3 data-i18n="dropZoneHeader">גרור והשלך מסמך PDF, Word או Excel כאן</h3>
+        <p data-i18n="dropZoneSub">או לחץ על "טען מסמך" בסרגל העליון</p>
       </div>
 
       <!-- Scroll container for multiple pages -->
@@ -213,6 +218,7 @@
   </main>
 
   <script src="translations.js"></script>
+  <script src="office_converter.js"></script>
   <script src="editor.js"></script>
 </body>
 </html>

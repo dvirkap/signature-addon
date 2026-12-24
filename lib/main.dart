@@ -16,13 +16,20 @@ import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
 import 'translations.dart';
 import 'page_editor.dart';
+import 'signature_draw_screen.dart';
 import 'iap_service.dart';
 import 'premium_paywall.dart';
 import 'package:flutter_doc_scanner/flutter_doc_scanner.dart';
 import 'package:pdfx/pdfx.dart' as pdfx;
 import 'package:flutter/rendering.dart';
+import 'pdf_tools_service.dart';
+import 'business_stamp_generator.dart';
+import 'batch_sign_dialog.dart';
+import 'pdf_tools_screens.dart';
+import 'office_conversion_service.dart';
 
 final ValueNotifier<String> appLanguage = ValueNotifier('he');
+final ValueNotifier<ThemeMode> appThemeMode = ValueNotifier(ThemeMode.light);
 
 String getStr(String key) {
   final lang = appLanguage.value;
@@ -66,6 +73,15 @@ class AppSettings {
   static Future<String> getLanguage() async {
     final settings = await readSettings();
     return settings['language'] ?? 'he';
+  }
+
+  static Future<String> getThemeMode() async {
+    final settings = await readSettings();
+    return settings['theme_mode'] ?? 'light';
+  }
+
+  static Future<void> setThemeMode(String mode) async {
+    await writeSetting('theme_mode', mode);
   }
 
   static Future<String> getPrintedName() async {
@@ -219,19 +235,29 @@ class _MyAppState extends State<MyApp> {
   @override
   void initState() {
     super.initState();
-    _loadLanguage();
+    _loadSettings();
   }
 
-  Future<void> _loadLanguage() async {
+  Future<void> _loadSettings() async {
     final lang = await AppSettings.getLanguage();
     appLanguage.value = lang;
+    final theme = await AppSettings.getThemeMode();
+    final isPro = IapService.instance.isPro.value;
+    if (theme == 'dark' && isPro) {
+      appThemeMode.value = ThemeMode.dark;
+    } else {
+      appThemeMode.value = ThemeMode.light;
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<String>(
-      valueListenable: appLanguage,
-      builder: (context, lang, child) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([appLanguage, appThemeMode]),
+      builder: (context, child) {
+        final lang = appLanguage.value;
+        final currentThemeMode = appThemeMode.value;
+
         return MaterialApp(
           title: lang == 'he' ? 'FreeSign PDF - פשוט לחתום' : 'FreeSign PDF',
           debugShowCheckedModeBanner: false,
@@ -242,25 +268,91 @@ class _MyAppState extends State<MyApp> {
             GlobalCupertinoLocalizations.delegate,
           ],
           supportedLocales: appSupportedLanguages.keys.map((code) => Locale(code)).toList(),
-          themeMode: ThemeMode.system,
+          themeMode: currentThemeMode,
           theme: ThemeData(
             useMaterial3: true,
             fontFamily: 'Assistant',
+            scaffoldBackgroundColor: const Color(0xFFF4F6FB),
             colorScheme: ColorScheme.fromSeed(
-              seedColor: const Color(0xFF4F46E5),
-              primary: const Color(0xFF4F46E5),
+              seedColor: const Color(0xFF6366F1),
+              primary: const Color(0xFF6366F1),
               secondary: const Color(0xFF10B981),
+              surface: Colors.white,
+              surfaceContainerLow: const Color(0xFFF8FAFD),
+              surfaceContainer: const Color(0xFFFFFFFF),
+              surfaceContainerHigh: const Color(0xFFF1F5F9),
+              onSurface: const Color(0xFF0F172A),
               brightness: Brightness.light,
+            ),
+            appBarTheme: const AppBarTheme(
+              backgroundColor: Color(0xFFF4F6FB),
+              foregroundColor: Color(0xFF0F172A),
+              elevation: 0,
+              centerTitle: true,
+              iconTheme: IconThemeData(color: Color(0xFF1E1B4B)),
+              titleTextStyle: TextStyle(
+                fontFamily: 'Assistant',
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+                color: Color(0xFF0F172A),
+              ),
+            ),
+            cardTheme: CardThemeData(
+              color: Colors.white,
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+                side: const BorderSide(color: Color(0xFFEEF2F6), width: 1.2),
+              ),
+            ),
+            floatingActionButtonTheme: FloatingActionButtonThemeData(
+              backgroundColor: const Color(0xFF6366F1),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              elevation: 3,
             ),
           ),
           darkTheme: ThemeData(
             useMaterial3: true,
             fontFamily: 'Assistant',
+            scaffoldBackgroundColor: const Color(0xFF0F172A),
             colorScheme: ColorScheme.fromSeed(
-              seedColor: const Color(0xFF4F46E5),
-              primary: const Color(0xFF6366F1),
+              seedColor: const Color(0xFF6366F1),
+              primary: const Color(0xFF818CF8),
               secondary: const Color(0xFF34D399),
+              surface: const Color(0xFF1E293B),
+              surfaceContainerLow: const Color(0xFF182234),
+              surfaceContainer: const Color(0xFF1E293B),
+              surfaceContainerHigh: const Color(0xFF27354A),
+              onSurface: const Color(0xFFF8FAFC),
               brightness: Brightness.dark,
+            ),
+            appBarTheme: const AppBarTheme(
+              backgroundColor: Color(0xFF0F172A),
+              foregroundColor: Color(0xFFF8FAFC),
+              elevation: 0,
+              centerTitle: true,
+              iconTheme: IconThemeData(color: Color(0xFFF8FAFC)),
+              titleTextStyle: TextStyle(
+                fontFamily: 'Assistant',
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+                color: Color(0xFFF8FAFC),
+              ),
+            ),
+            cardTheme: CardThemeData(
+              color: const Color(0xFF1E293B),
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+                side: const BorderSide(color: Color(0xFF334155), width: 1.2),
+              ),
+            ),
+            floatingActionButtonTheme: FloatingActionButtonThemeData(
+              backgroundColor: const Color(0xFF818CF8),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              elevation: 3,
             ),
           ),
           home: const DashboardScreen(),
@@ -601,21 +693,82 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
     const channel = MethodChannel('com.freesignpdf.app/intent');
     try {
       final Map? intentData = await channel.invokeMethod('getIncomingIntent');
-      if (intentData != null && intentData['filePath'] != null) {
-        final String path = intentData['filePath'];
-        final String name = intentData['fileName'] ?? 'document.pdf';
-        final file = File(path);
-        if (await file.exists()) {
+      if (intentData != null) {
+        if (intentData['filePath'] != null) {
+          final String path = intentData['filePath'];
+          final String name = intentData['fileName'] ?? 'document.pdf';
+          final file = File(path);
+          if (await file.exists()) {
+            final bytes = await file.readAsBytes();
+            await _processAndOpenDocument(bytes, name, filePath: path);
+          }
+        } else if (intentData['sharedImages'] != null) {
           setState(() => _isLoading = true);
-          final bytes = await file.readAsBytes();
-          _openEditor(bytes, name);
+          final List<dynamic> imagePaths = intentData['sharedImages'];
+          final List<Uint8List> imageBytesList = [];
+          for (final path in imagePaths) {
+            final file = File(path);
+            if (await file.exists()) {
+              imageBytesList.add(await file.readAsBytes());
+            }
+          }
+          if (imageBytesList.isNotEmpty && mounted) {
+            final result = await Navigator.push<Uint8List>(
+              context,
+              MaterialPageRoute(
+                builder: (context) => PageEditorScreen(
+                  pdfBytes: Uint8List(0),
+                  isPro: IapService.instance.isPro.value,
+                  initialSharedImages: imageBytesList,
+                ),
+              ),
+            );
+            if (result != null) {
+              final timestamp = DateTime.now().millisecondsSinceEpoch;
+              final String docName = 'scan_$timestamp.pdf';
+              _openEditor(result, docName);
+            }
+          }
         }
       }
     } catch (e) {
       debugPrint('Error intent: $e');
     } finally {
-      setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
     }
+  }
+
+  Future<void> _processAndOpenDocument(Uint8List bytes, String name, {String? filePath}) async {
+    if (OfficeConversionService.isOfficeFile(name)) {
+      try {
+        final pdfBytes = await OfficeConversionService.convertOfficeToPdf(
+          context: context,
+          fileBytes: bytes,
+          fileName: name,
+        );
+        if (mounted) {
+          final dotIdx = name.lastIndexOf('.');
+          final baseName = dotIdx != -1 ? name.substring(0, dotIdx) : name;
+          final cleanPdfName = '$baseName.pdf';
+          _openEditor(pdfBytes, cleanPdfName, filePath: filePath);
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('$e'),
+              backgroundColor: Colors.red.shade700,
+              duration: const Duration(seconds: 6),
+            ),
+          );
+        }
+      }
+      return;
+    }
+
+    _openEditor(bytes, name, filePath: filePath);
   }
 
   Future<void> _pickPdfFile() async {
@@ -623,17 +776,32 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
     try {
       final result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
-        allowedExtensions: ['pdf'],
+        allowedExtensions: [
+          'pdf',
+          'doc',
+          'docx',
+          'xls',
+          'xlsx',
+          'ppt',
+          'pptx',
+          'rtf',
+          'odt',
+          'ods',
+        ],
       );
       if (result != null && result.files.single.path != null) {
         final file = File(result.files.single.path!);
         final bytes = await file.readAsBytes();
-        _openEditor(bytes, result.files.single.name);
+        await _processAndOpenDocument(bytes, result.files.single.name, filePath: file.path);
       }
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('שגיאה: $e')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('שגיאה: $e')));
+      }
     } finally {
-      setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
     }
   }
 
@@ -736,6 +904,238 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
     return Uint8List.fromList(bytes);
   }
 
+  Widget _buildDashboardPowerTools() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isHe = appLanguage.value == 'he';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            const Icon(Icons.auto_awesome, color: Color(0xFF6366F1), size: 20),
+            const SizedBox(width: 8),
+            Text(
+              getStr('pdf_tools'),
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+                color: Theme.of(context).colorScheme.onSurface,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)]),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: const Text(
+                'PRO',
+                style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: _buildNeoToolCard(
+                icon: Icons.compress_rounded,
+                iconColor: const Color(0xFF6366F1),
+                title: getStr('pdf_compressor_title'),
+                subtitle: isHe ? 'הקטנת נפח ושמירה' : 'Reduce file size',
+                onTap: () {
+                  final isPro = IapService.instance.isPro.value;
+                  if (!isPro) {
+                    PremiumPaywall.show(context);
+                  } else {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (context) => const PdfCompressorScreen()),
+                    ).then((result) {
+                      if (result is Uint8List) {
+                        _openEditor(result, 'compressed.pdf');
+                      }
+                    });
+                  }
+                },
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _buildNeoToolCard(
+                icon: Icons.call_merge_rounded,
+                iconColor: const Color(0xFF8B5CF6),
+                title: getStr('merge_pdfs_title'),
+                subtitle: isHe ? 'איחוד קבצים למסמך אחד' : 'Combine multiple PDFs',
+                onTap: () {
+                  final isPro = IapService.instance.isPro.value;
+                  if (!isPro) {
+                    PremiumPaywall.show(context);
+                  } else {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (context) => const PdfMergeScreen()),
+                    ).then((result) {
+                      if (result is Uint8List) {
+                        _openEditor(result, 'merged.pdf');
+                      }
+                    });
+                  }
+                },
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: _buildNeoToolCard(
+                icon: Icons.photo_library_rounded,
+                iconColor: const Color(0xFFEC4899),
+                title: getStr('images_to_pdf_title'),
+                subtitle: isHe ? 'המרה ויישור מגלריה' : 'Convert & deskew images',
+                onTap: () {
+                  final isPro = IapService.instance.isPro.value;
+                  if (!isPro) {
+                    PremiumPaywall.show(context);
+                  } else {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (context) => const ImagesToPdfScreen()),
+                    ).then((result) {
+                      if (result is Uint8List) {
+                        _openEditor(result, 'images.pdf');
+                      }
+                    });
+                  }
+                },
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _buildNeoToolCard(
+                icon: Icons.verified_outlined,
+                iconColor: const Color(0xFF10B981),
+                title: getStr('business_stamp_generator'),
+                subtitle: isHe ? 'יצירת חותמת עסקית' : 'Create business stamp',
+                onTap: () {
+                  final isPro = IapService.instance.isPro.value;
+                  if (!isPro) {
+                    PremiumPaywall.show(context);
+                  } else {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (context) => const BusinessStampGeneratorScreen()),
+                    );
+                  }
+                },
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: _buildNeoToolCard(
+                icon: Icons.description_rounded,
+                iconColor: const Color(0xFF0284C7),
+                title: getStr('word_excel_to_pdf'),
+                subtitle: isHe ? 'המרת וורד ואקסל ל-PDF' : 'Convert Word/Excel to PDF',
+                onTap: () {
+                  final isPro = IapService.instance.isPro.value;
+                  if (!isPro) {
+                    PremiumPaywall.show(context);
+                  } else {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (context) => const OfficeToPdfScreen()),
+                    ).then((result) {
+                      if (result is Uint8List) {
+                        _openEditor(result, 'converted_document.pdf');
+                      }
+                    });
+                  }
+                },
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildNeoToolCard({
+    required IconData icon,
+    required Color iconColor,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(18),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: isDark ? const Color(0xFF1E293B) : Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: isDark ? const Color(0xFF334155) : const Color(0xFFEEF2F6),
+            width: 1.2,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(isDark ? 0.2 : 0.04),
+              blurRadius: 10,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: iconColor.withOpacity(0.12),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(icon, color: iconColor, size: 22),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              title,
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: 14,
+                color: Theme.of(context).colorScheme.onSurface,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(height: 3),
+            Text(
+              subtitle,
+              style: TextStyle(
+                fontSize: 11,
+                color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _openEditor(Uint8List bytes, String name, {String? filePath}) {
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -813,10 +1213,10 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const CircleAvatar(
+                  CircleAvatar(
                     radius: 36,
-                    backgroundColor: Color(0xFF4F46E5),
-                    child: Icon(Icons.gesture, size: 40, color: Colors.white),
+                    backgroundColor: const Color(0xFF4F46E5),
+                    child: _buildStampIcon(isActive: true, size: 40, color: Colors.white),
                   ),
                   const SizedBox(height: 16),
                   Text(
@@ -825,7 +1225,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    '${getStr('version')} 1.3.0',
+                    '${getStr('version')} 1.7.2',
                     style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.grey[600]),
                   ),
                   const SizedBox(height: 12),
@@ -839,14 +1239,62 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                     alignment: appLanguage.value == 'he' ? Alignment.centerRight : Alignment.centerLeft,
                     child: Text(
                       getStr('whats_new_title'),
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF4F46E5)),
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF6366F1)),
                     ),
+                  ),
+                  const SizedBox(height: 12),
+                  _buildChangelogItem(
+                    '1.7.2',
+                    getStr('version_changelog_1_7_2'),
+                    isLatest: true,
+                  ),
+                  const SizedBox(height: 12),
+                  _buildChangelogItem(
+                    '1.7.1',
+                    getStr('version_changelog_1_7_1'),
+                    isLatest: false,
+                  ),
+                  const SizedBox(height: 12),
+                  _buildChangelogItem(
+                    '1.7.0',
+                    getStr('version_changelog_1_7_0'),
+                    isLatest: false,
+                  ),
+                  const SizedBox(height: 12),
+                  _buildChangelogItem(
+                    '1.6.0',
+                    getStr('version_changelog_1_6_0'),
+                    isLatest: false,
+                  ),
+                  const SizedBox(height: 12),
+                  _buildChangelogItem(
+                    '1.5.0',
+                    getStr('version_changelog_1_5_0'),
+                    isLatest: false,
+                  ),
+                  const SizedBox(height: 12),
+                  _buildChangelogItem(
+                    '1.4.0',
+                    getStr('version_changelog_1_4_0'),
+                    isLatest: false,
+                  ),
+                  const SizedBox(height: 12),
+                  _buildChangelogItem(
+                    '1.3.6',
+                    getStr('version_changelog_1_3_6'),
+                    isLatest: false,
+                  ),
+                  const SizedBox(height: 12),
+                  _buildChangelogItem(
+                    '1.3.5',
+                    getStr('version_changelog_1_3_5'),
+                    isLatest: false,
                   ),
                   const SizedBox(height: 12),
                   _buildChangelogItem(
                     '1.3.0',
                     getStr('version_changelog_1_3_0'),
-                    isLatest: true,
+                    isLatest: false,
                   ),
                   const SizedBox(height: 12),
                   _buildChangelogItem(
@@ -969,14 +1417,14 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                   UserAccountsDrawerHeader(
                     decoration: const BoxDecoration(
                       gradient: LinearGradient(
-                        colors: [Color(0xFF4F46E5), Color(0xFF7C3AED)],
+                        colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)],
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
                       ),
                     ),
-                    currentAccountPicture: const CircleAvatar(
+                    currentAccountPicture: CircleAvatar(
                       backgroundColor: Colors.white,
-                      child: Icon(Icons.gesture, size: 40, color: Color(0xFF4F46E5)),
+                      child: _buildStampIcon(isActive: true, size: 40, color: const Color(0xFF6366F1)),
                     ),
                     accountName: Text(
                       lang == 'he' ? 'דביר קפלן' : 'Dvir Kaplan',
@@ -992,7 +1440,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                       padding: EdgeInsets.zero,
                       children: [
                         ListTile(
-                          leading: const Icon(Icons.picture_as_pdf, color: Color(0xFF4F46E5)),
+                          leading: const Icon(Icons.picture_as_pdf, color: Color(0xFF6366F1)),
                           title: Text(getStr('pick_pdf')),
                           onTap: () {
                             Navigator.pop(context);
@@ -1000,7 +1448,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                           },
                         ),
                         ListTile(
-                          leading: const Icon(Icons.gesture, color: Color(0xFF4F46E5)),
+                          leading: _buildStampIcon(isActive: true, size: 24, color: const Color(0xFF6366F1)),
                           title: Text(getStr('manage_signatures')),
                           onTap: () {
                             Navigator.pop(context);
@@ -1012,7 +1460,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                           },
                         ),
                         ListTile(
-                          leading: const Icon(Icons.archive, color: Color(0xFF4F46E5)),
+                          leading: const Icon(Icons.archive, color: Color(0xFF6366F1)),
                           title: Text(getStr('archive_title')),
                           onTap: () {
                             Navigator.pop(context);
@@ -1023,49 +1471,194 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                             ).then((_) => _loadRecentFiles());
                           },
                         ),
+                        const Divider(),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                          child: Row(
+                            children: [
+                              Text(
+                                getStr('pdf_tools'),
+                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF6366F1)),
+                              ),
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                decoration: BoxDecoration(
+                                  gradient: const LinearGradient(colors: [Color(0xFF6366F1), Color(0xFF38BDF8)]),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: const Text('PRO', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
+                              ),
+                            ],
+                          ),
+                        ),
                         ListTile(
-                          leading: const Icon(Icons.language, color: Color(0xFF4F46E5)),
+                          leading: const Icon(Icons.compress, color: Color(0xFF6366F1)),
+                          title: Text(getStr('pdf_compressor_title')),
+                          onTap: () {
+                            Navigator.pop(context);
+                            final isPro = IapService.instance.isPro.value;
+                            if (!isPro) {
+                              PremiumPaywall.show(context);
+                            } else {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(builder: (context) => const PdfCompressorScreen()),
+                              ).then((result) {
+                                if (result is Uint8List) {
+                                  _openEditor(result, 'compressed.pdf');
+                                }
+                              });
+                            }
+                          },
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.call_merge, color: Color(0xFF6366F1)),
+                          title: Text(getStr('merge_pdfs_title')),
+                          onTap: () {
+                            Navigator.pop(context);
+                            final isPro = IapService.instance.isPro.value;
+                            if (!isPro) {
+                              PremiumPaywall.show(context);
+                            } else {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(builder: (context) => const PdfMergeScreen()),
+                              ).then((result) {
+                                if (result is Uint8List) {
+                                  _openEditor(result, 'merged.pdf');
+                                }
+                              });
+                            }
+                          },
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.photo_library_outlined, color: Color(0xFF6366F1)),
+                          title: Text(getStr('images_to_pdf_title')),
+                          onTap: () {
+                            Navigator.pop(context);
+                            final isPro = IapService.instance.isPro.value;
+                            if (!isPro) {
+                              PremiumPaywall.show(context);
+                            } else {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(builder: (context) => const ImagesToPdfScreen()),
+                              ).then((result) {
+                                if (result is Uint8List) {
+                                  _openEditor(result, 'images.pdf');
+                                }
+                              });
+                            }
+                          },
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.verified_outlined, color: Color(0xFF6366F1)),
+                          title: Text(getStr('business_stamp_generator')),
+                          onTap: () {
+                            Navigator.pop(context);
+                            final isPro = IapService.instance.isPro.value;
+                            if (!isPro) {
+                              PremiumPaywall.show(context);
+                            } else {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(builder: (context) => const BusinessStampGeneratorScreen()),
+                              );
+                            }
+                          },
+                        ),
+                        const Divider(),
+                        ListTile(
+                          leading: const Icon(Icons.language, color: Color(0xFF6366F1)),
                           title: Text(getStr('language')),
                           onTap: () {
                             Navigator.pop(context);
                             _showLanguageSelectionDialog(context);
                           },
                         ),
+                        ValueListenableBuilder<ThemeMode>(
+                          valueListenable: appThemeMode,
+                          builder: (context, currentMode, child) {
+                            final isDark = currentMode == ThemeMode.dark;
+                            return ListTile(
+                              leading: Icon(
+                                isDark ? Icons.dark_mode : Icons.light_mode,
+                                color: const Color(0xFF6366F1),
+                              ),
+                              title: Row(
+                                children: [
+                                  Text(isDark ? getStr('theme_dark') : getStr('theme_light')),
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      gradient: const LinearGradient(
+                                        colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)],
+                                      ),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: const Text(
+                                      'PRO',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              trailing: Switch(
+                                value: isDark,
+                                activeColor: const Color(0xFF818CF8),
+                                onChanged: (val) async {
+                                  final isPro = IapService.instance.isPro.value;
+                                  if (!isPro && val) {
+                                    Navigator.pop(context);
+                                    PremiumPaywall.show(context);
+                                  } else {
+                                    final newMode = val ? ThemeMode.dark : ThemeMode.light;
+                                    appThemeMode.value = newMode;
+                                    await AppSettings.setThemeMode(val ? 'dark' : 'light');
+                                  }
+                                },
+                              ),
+                            );
+                          },
+                        ),
                         ValueListenableBuilder<bool>(
                           valueListenable: IapService.instance.isPro,
                           builder: (builderContext, isProUnlocked, child) {
+                            if (isProUnlocked) {
+                              return const SizedBox.shrink();
+                            }
                             return ListTile(
-                              leading: Icon(
-                                isProUnlocked ? Icons.verified : Icons.star,
-                                color: const Color(0xFF4F46E5),
+                              leading: const Icon(
+                                Icons.star,
+                                color: Color(0xFF6366F1),
                               ),
                               title: Text(
-                                isProUnlocked
-                                    ? (lang == 'he' ? 'גרסת PRO פעילה' : 'PRO Version Active')
-                                    : getStr('upgrade_to_pro'),
-                                style: TextStyle(
-                                  fontWeight: isProUnlocked ? FontWeight.normal : FontWeight.bold,
-                                  color: isProUnlocked ? Colors.green : const Color(0xFF4F46E5),
+                                getStr('upgrade_to_pro'),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF6366F1),
                                 ),
                               ),
-                              subtitle: isProUnlocked
-                                  ? null
-                                  : Text(
-                                      lang == 'he' ? 'עריכת דפים וסריקת מסמכים' : 'Page editing & scanning',
-                                      style: const TextStyle(fontSize: 11),
-                                    ),
+                              subtitle: Text(
+                                lang == 'he' ? 'עריכת דפים, סריקה ומצב כהה' : 'Page editing, scan & dark mode',
+                                style: const TextStyle(fontSize: 11),
+                              ),
                               onTap: () {
                                 Navigator.pop(builderContext);
-                                if (!isProUnlocked) {
-                                  PremiumPaywall.show(context);
-                                }
+                                PremiumPaywall.show(context);
                               },
                             );
                           },
                         ),
                         const Divider(),
                         ListTile(
-                          leading: const Icon(Icons.info_outline, color: Color(0xFF4F46E5)),
+                          leading: const Icon(Icons.info_outline, color: Color(0xFF6366F1)),
                           title: Text(getStr('about_app')),
                           onTap: () {
                             Navigator.pop(context);
@@ -1078,7 +1671,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                   Padding(
                     padding: const EdgeInsets.all(16.0),
                     child: Text(
-                      '${getStr('version')} 1.3.0',
+                      '${getStr('version')} 1.6.0',
                       style: TextStyle(color: Colors.grey[500], fontSize: 12),
                     ),
                   ),
@@ -1089,8 +1682,53 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
               title: Text(getStr('dashboard_title')),
               centerTitle: true,
               actions: [
+                ValueListenableBuilder<ThemeMode>(
+                  valueListenable: appThemeMode,
+                  builder: (context, mode, child) {
+                    final isDark = mode == ThemeMode.dark;
+                    return IconButton(
+                      icon: Icon(isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded, color: const Color(0xFF6366F1)),
+                      tooltip: isDark ? getStr('theme_light') : getStr('theme_dark'),
+                      onPressed: () async {
+                        final isPro = IapService.instance.isPro.value;
+                        if (!isPro && !isDark) {
+                          PremiumPaywall.show(context);
+                        } else {
+                          final newMode = isDark ? ThemeMode.light : ThemeMode.dark;
+                          appThemeMode.value = newMode;
+                          await AppSettings.setThemeMode(isDark ? 'light' : 'dark');
+                        }
+                      },
+                    );
+                  },
+                ),
+                ValueListenableBuilder<bool>(
+                  valueListenable: IapService.instance.isPro,
+                  builder: (context, isProUnlocked, child) {
+                    if (isProUnlocked) {
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8.0),
+                        child: Center(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              gradient: const LinearGradient(colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)]),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: const Text('PRO', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+                          ),
+                        ),
+                      );
+                    }
+                    return IconButton(
+                      icon: const Icon(Icons.star_rounded, color: Color(0xFFF59E0B)),
+                      tooltip: getStr('upgrade_to_pro'),
+                      onPressed: () => PremiumPaywall.show(context),
+                    );
+                  },
+                ),
                 IconButton(
-                  icon: const Icon(Icons.gesture),
+                  icon: _buildStampIcon(isActive: true, size: 24, color: Theme.of(context).appBarTheme.foregroundColor ?? Theme.of(context).colorScheme.onSurface),
                   tooltip: getStr('manage_signatures'),
                   onPressed: () {
                     Navigator.of(context).push(
@@ -1111,39 +1749,51 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            const SizedBox(height: 30),
-                            Center(
-                              child: Column(
-                                children: [
-                                  ElevatedButton.icon(
+                            // 1. Hero Action Buttons (Primary)
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: ElevatedButton.icon(
                                     onPressed: _pickPdfFile,
-                                    icon: const Icon(Icons.picture_as_pdf, size: 24),
-                                    label: Text(getStr('pick_file_to_load'), style: const TextStyle(fontSize: 18)),
+                                    icon: const Icon(Icons.picture_as_pdf_rounded, size: 22),
+                                    label: Text(getStr('pick_pdf'), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
                                     style: ElevatedButton.styleFrom(
-                                      padding: const EdgeInsets.symmetric(horizontal: 30, vertical: 20),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(15),
-                                      ),
-                                      minimumSize: const Size(260, 60),
+                                      backgroundColor: const Color(0xFF6366F1),
+                                      foregroundColor: Colors.white,
+                                      padding: const EdgeInsets.symmetric(vertical: 18),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                                      elevation: 3,
                                     ),
                                   ),
-                                  const SizedBox(height: 16),
-                                  ElevatedButton.icon(
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: ElevatedButton.icon(
                                     onPressed: _scanNewDocument,
-                                    icon: const Icon(Icons.camera_enhance, size: 24),
-                                    label: Text(getStr('scan_new_document'), style: const TextStyle(fontSize: 18)),
+                                    icon: const Icon(Icons.camera_enhance_rounded, size: 22),
+                                    label: Text(getStr('scan_new_document'), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
                                     style: ElevatedButton.styleFrom(
                                       backgroundColor: const Color(0xFF10B981),
                                       foregroundColor: Colors.white,
-                                      padding: const EdgeInsets.symmetric(horizontal: 30, vertical: 20),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(15),
-                                      ),
-                                      minimumSize: const Size(260, 60),
+                                      padding: const EdgeInsets.symmetric(vertical: 18),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                                      elevation: 3,
                                     ),
                                   ),
-                                  const SizedBox(height: 16),
-                                  OutlinedButton.icon(
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 24),
+
+                            // 2. PRO Power Tools Grid
+                            _buildDashboardPowerTools(),
+                            const SizedBox(height: 24),
+
+                            // 3. Signature Manager & Archive Quick Access
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: OutlinedButton.icon(
                                     onPressed: () {
                                       Navigator.of(context).push(
                                         MaterialPageRoute(
@@ -1151,20 +1801,37 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                                         ),
                                       ).then((_) => _loadRecentFiles());
                                     },
-                                    icon: const Icon(Icons.gesture, size: 20),
-                                    label: Text(getStr('manage_my_signatures'), style: const TextStyle(fontSize: 16)),
+                                    icon: _buildStampIcon(isActive: true, size: 18, color: Theme.of(context).colorScheme.primary),
+                                    label: Text(getStr('manage_signatures'), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                                     style: OutlinedButton.styleFrom(
-                                      padding: const EdgeInsets.symmetric(horizontal: 25, vertical: 15),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(15),
-                                      ),
-                                      minimumSize: const Size(260, 50),
+                                      padding: const EdgeInsets.symmetric(vertical: 14),
+                                      side: BorderSide(color: Theme.of(context).colorScheme.primary.withOpacity(0.5), width: 1.2),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                                     ),
                                   ),
-                                ],
-                              ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    onPressed: () {
+                                      Navigator.of(context).push(
+                                        MaterialPageRoute(
+                                          builder: (context) => const ArchiveScreen(),
+                                        ),
+                                      ).then((_) => _loadRecentFiles());
+                                    },
+                                    icon: const Icon(Icons.archive_outlined, size: 18),
+                                    label: Text(getStr('archive_title'), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                                    style: OutlinedButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(vertical: 14),
+                                      side: BorderSide(color: Theme.of(context).colorScheme.primary.withOpacity(0.5), width: 1.2),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(height: 40),
+                            const SizedBox(height: 28),
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
@@ -1193,10 +1860,9 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                             _recentFiles.isEmpty
                                 ? Card(
                                     elevation: 0,
-                                    color: Theme.of(context).colorScheme.surfaceContainerLow,
                                     shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(12),
-                                      side: BorderSide(color: Theme.of(context).dividerColor.withOpacity(0.1)),
+                                      borderRadius: BorderRadius.circular(18),
+                                      side: BorderSide(color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF334155) : const Color(0xFFEEF2F6)),
                                     ),
                                     child: Padding(
                                       padding: const EdgeInsets.all(24.0),
@@ -1227,7 +1893,8 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                                         margin: const EdgeInsets.only(bottom: 10),
                                         elevation: 1,
                                         shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(12),
+                                          borderRadius: BorderRadius.circular(16),
+                                          side: BorderSide(color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF334155) : const Color(0xFFEEF2F6)),
                                         ),
                                         child: ListTile(
                                           contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
@@ -1248,6 +1915,9 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                                             if (context.mounted) {
                                               _openEditor(bytes, name, filePath: file.path);
                                             }
+                                          },
+                                          onLongPress: () {
+                                            Share.shareXFiles([XFile(file.path)]);
                                           },
                                         ),
                                       );
@@ -1370,6 +2040,21 @@ class _SignatureManagerScreenState extends State<SignatureManagerScreen> {
     }
   }
 
+  Future<void> _addByDrawing() async {
+    final processed = await Navigator.push<Uint8List>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => const SignatureDrawScreen(),
+      ),
+    );
+    if (processed != null) {
+      if (!mounted) return;
+      final label = await _promptSignatureLabel(context, appLanguage.value);
+      await SignatureStorage.saveSignature(processed, label: label, process: false);
+      _loadSignatures();
+    }
+  }
+
   void _showAddOptions() {
     showModalBottomSheet(
       context: context,
@@ -1384,6 +2069,14 @@ class _SignatureManagerScreenState extends State<SignatureManagerScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                ListTile(
+                  leading: const Icon(Icons.draw_rounded, color: Color(0xFF2563EB)),
+                  title: Text(getStr('add_by_drawing')),
+                  onTap: () {
+                    Navigator.pop(context);
+                    _addByDrawing();
+                  },
+                ),
                 ListTile(
                   leading: const Icon(Icons.camera_alt),
                   title: Text(getStr('add_from_camera')),
@@ -1431,7 +2124,7 @@ class _SignatureManagerScreenState extends State<SignatureManagerScreen> {
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(Icons.gesture, size: 80, color: Colors.grey[400]),
+                          _buildStampIcon(isActive: true, size: 80, color: Colors.grey[400]),
                           const SizedBox(height: 16),
                           Text(
                             getStr('no_saved_signatures'),
@@ -1460,18 +2153,20 @@ class _SignatureManagerScreenState extends State<SignatureManagerScreen> {
                           final label = getSignatureLabel(file, appLanguage.value);
                           return Card(
                             clipBehavior: Clip.antiAlias,
-                            elevation: 4,
+                            color: Colors.white,
+                            elevation: 2,
                             shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              side: BorderSide(color: Colors.grey[200]!),
+                              borderRadius: BorderRadius.circular(18),
+                              side: const BorderSide(color: Color(0xFFE2E8F0), width: 1.2),
                             ),
                             child: Stack(
                               children: [
                                 Column(
                                   children: [
                                     Expanded(
-                                      child: Padding(
-                                        padding: const EdgeInsets.all(8.0),
+                                      child: Container(
+                                        color: Colors.white,
+                                        padding: const EdgeInsets.all(12.0),
                                         child: Center(
                                           child: Image.file(
                                             file,
@@ -1482,15 +2177,15 @@ class _SignatureManagerScreenState extends State<SignatureManagerScreen> {
                                     ),
                                     Container(
                                       width: double.infinity,
-                                      color: Colors.grey[100],
-                                      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+                                      color: const Color(0xFFF8FAFC),
+                                      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
                                       child: Text(
                                         label,
                                         textAlign: TextAlign.center,
                                         style: const TextStyle(
                                           fontSize: 12,
                                           fontWeight: FontWeight.bold,
-                                          color: Colors.black87,
+                                          color: Color(0xFF0F172A),
                                         ),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
@@ -1523,7 +2218,7 @@ class _SignatureManagerScreenState extends State<SignatureManagerScreen> {
   }
 }
 
-enum EditTool { signature, text, pencil, eraser }
+enum EditTool { signature, text, checkbox, pencil, eraser }
 
 class DrawPoint {
   final Offset offset;
@@ -1592,6 +2287,76 @@ class _EditorScreenState extends State<EditorScreen> {
   double? _lockedY; // visual Y locked value
   Offset? _touchStartOffset;
   Timer? _longPressTimer;
+
+  // Checkbox Tool Settings (PRO)
+  String _activeCheckboxMark = '✓';
+  Color _checkboxColor = const Color(0xFF15803D); // Forest green default
+
+  // Magnetic Snapping State
+  bool _isSnapped = false;
+
+  double _snapToSignatureLine(double targetRy) {
+    const double snapZone = 0.85;
+    if ((targetRy - snapZone).abs() < 0.018) {
+      if (!_isSnapped) {
+        HapticFeedback.selectionClick();
+        _isSnapped = true;
+      }
+      return snapZone;
+    }
+    _isSnapped = false;
+    return targetRy;
+  }
+
+  Future<void> _placeCheckboxMarkAt(Offset localPos) async {
+    final isProUnlocked = IapService.instance.isPro.value;
+    if (!isProUnlocked) {
+      PremiumPaywall.show(context);
+      return;
+    }
+
+    final pageStart = _getPageStart();
+    final double W_page_zoomed = _getWPageZoomed();
+    final double H_page_zoomed = _getHPageZoomed();
+
+    if (W_page_zoomed <= 0 || H_page_zoomed <= 0) return;
+
+    final double relativeX = (localPos.dx - pageStart.dx) / W_page_zoomed;
+    final double relativeY = (localPos.dy - pageStart.dy) / H_page_zoomed;
+
+    if (relativeX < 0 || relativeX > 1 || relativeY < 0 || relativeY > 1) {
+      return; // Outside page bounds
+    }
+
+    final recorder = ui.PictureRecorder();
+    const double canvasSize = 100.0;
+    final canvas = Canvas(recorder, const Rect.fromLTWH(0, 0, canvasSize, canvasSize));
+    final painter = TextPainter(
+      text: TextSpan(
+        text: _activeCheckboxMark,
+        style: TextStyle(
+          color: _checkboxColor,
+          fontSize: 64,
+          fontWeight: FontWeight.bold,
+          fontFamily: 'Assistant',
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    );
+    painter.layout();
+    painter.paint(canvas, Offset((canvasSize - painter.width) / 2, (canvasSize - painter.height) / 2));
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(canvasSize.toInt(), canvasSize.toInt());
+    final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+    final markBytes = byteData!.buffer.asUint8List();
+
+    _loadSignatureFromBytes(
+      markBytes,
+      initialRx: relativeX.clamp(0.05, 0.95),
+      initialRy: relativeY.clamp(0.05, 0.95),
+      initialRw: 0.07,
+    );
+  }
 
   Future<void> _autosaveDocumentToArchive(Uint8List bytes) async {
     try {
@@ -1953,27 +2718,49 @@ class _EditorScreenState extends State<EditorScreen> {
 
   Widget _buildMainToolbar() {
     final bool isProUnlocked = IapService.instance.isPro.value;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: const Color(0xFF0F172A).withOpacity(0.9),
+        color: isDark ? const Color(0xFF1E293B).withOpacity(0.95) : Colors.white.withOpacity(0.95),
         borderRadius: BorderRadius.circular(30),
-        border: Border.all(color: Colors.white.withOpacity(0.1)),
+        border: Border.all(
+          color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+          width: 1.2,
+        ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.3),
-            blurRadius: 10,
-            offset: const Offset(0, 5),
+            color: Colors.black.withOpacity(isDark ? 0.35 : 0.08),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
           ),
         ],
       ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
-          _buildToolButton(EditTool.signature, Icons.gesture, getStr('add_signature_stamp')),
+          _buildToolButton(
+            EditTool.signature, 
+            Icons.approval, 
+            getStr('add_signature_stamp'),
+            customIcon: _buildStampIcon(isActive: _activeTool == EditTool.signature, color: _activeTool == EditTool.signature ? Colors.white : (isDark ? Colors.white70 : const Color(0xFF64748B))),
+          ),
           _buildToolButton(EditTool.text, Icons.text_fields, getStr('add_text_or_date')),
-          _buildToolButton(EditTool.pencil, Icons.edit, getStr('pencil'), isProOnly: true, isProUnlocked: isProUnlocked),
+          _buildToolButton(
+            EditTool.checkbox,
+            Icons.check_box_outlined,
+            getStr('checkbox_tool'),
+            isProOnly: true,
+            isProUnlocked: isProUnlocked,
+          ),
+          _buildToolButton(
+            EditTool.pencil, 
+            Icons.gesture, 
+            getStr('pencil'), 
+            isProOnly: true, 
+            isProUnlocked: isProUnlocked,
+          ),
           _buildToolButton(
             EditTool.eraser, 
             Icons.cleaning_services, 
@@ -1982,13 +2769,75 @@ class _EditorScreenState extends State<EditorScreen> {
             isProUnlocked: isProUnlocked,
             customIcon: _buildEraserIcon(_activeTool == EditTool.eraser, true, isProUnlocked),
           ),
+          _buildActionToolButton(
+            icon: Icons.auto_awesome,
+            tooltip: getStr('pdf_tools'),
+            isProOnly: true,
+            isProUnlocked: isProUnlocked,
+            onTap: () {
+              if (isProUnlocked) {
+                _showPdfToolsBottomSheet(context);
+              } else {
+                PremiumPaywall.show(context);
+              }
+            },
+          ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildActionToolButton({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onTap,
+    bool isProOnly = false,
+    bool isProUnlocked = true,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(20),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Icon(
+                icon,
+                size: 22,
+                color: const Color(0xFF6366F1),
+              ),
+              if (isProOnly && !isProUnlocked)
+                Positioned(
+                  right: -4,
+                  top: -4,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)]),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: const Text(
+                      'PRO',
+                      style: TextStyle(color: Colors.white, fontSize: 7, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }
 
   Widget _buildToolButton(EditTool tool, IconData icon, String tooltip, {bool isProOnly = false, bool isProUnlocked = true, Widget? customIcon}) {
     final bool isActive = _activeTool == tool;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     
     return Tooltip(
       message: tooltip,
@@ -1999,8 +2848,8 @@ class _EditorScreenState extends State<EditorScreen> {
           } else {
             setState(() {
               if (isActive) {
-                // If tapping an active pencil or eraser, toggle back to signature (default mode)
-                if (tool == EditTool.pencil || tool == EditTool.eraser) {
+                // If tapping an active tool, toggle back to signature or open options
+                if (tool == EditTool.pencil || tool == EditTool.eraser || tool == EditTool.checkbox) {
                   _activeTool = EditTool.signature;
                 } else if (tool == EditTool.signature) {
                   _showSignatureSelectionSheet();
@@ -2024,21 +2873,22 @@ class _EditorScreenState extends State<EditorScreen> {
         },
         borderRadius: BorderRadius.circular(20),
         child: Container(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: BoxDecoration(
             color: isActive ? const Color(0xFF6366F1) : Colors.transparent,
-            shape: BoxShape.circle,
+            borderRadius: BorderRadius.circular(16),
           ),
           child: Stack(
             clipBehavior: Clip.none,
             children: [
-              customIcon ?? Icon(
-                icon,
-                color: isActive 
-                    ? Colors.white 
-                    : (isProOnly && !isProUnlocked ? const Color(0xFF38BDF8) : Colors.white70),
-                size: 24,
-              ),
+              customIcon ??
+                  Icon(
+                    icon,
+                    size: 22,
+                    color: isActive 
+                        ? Colors.white 
+                        : (isProOnly && !isProUnlocked ? const Color(0xFF38BDF8) : (isDark ? Colors.white70 : const Color(0xFF64748B))),
+                  ),
               if (isProOnly && !isProUnlocked)
                 Positioned(
                   right: -4,
@@ -2060,18 +2910,99 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   Widget _buildToolSettingsPanel() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    if (_activeTool == EditTool.checkbox) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: isDark ? const Color(0xFF1E293B).withOpacity(0.95) : Colors.white.withOpacity(0.95),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+            width: 1.2,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(isDark ? 0.35 : 0.08),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Row(
+              children: ['✓', '✗', '●'].map((symbol) {
+                final isSel = _activeCheckboxMark == symbol;
+                return GestureDetector(
+                  onTap: () => setState(() => _activeCheckboxMark = symbol),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    margin: const EdgeInsets.only(left: 6),
+                    decoration: BoxDecoration(
+                      color: isSel ? const Color(0xFF4F46E5) : (isDark ? const Color(0xFF334155) : const Color(0xFFF1F5F9)),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      symbol,
+                      style: TextStyle(
+                        color: isSel ? Colors.white : (isDark ? Colors.white70 : Colors.black87),
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+            Row(
+              children: [
+                const Color(0xFF15803D), // Green
+                const Color(0xFF1E3A8A), // Blue
+                const Color(0xFFB91C1C), // Red
+                Colors.black,
+              ].map((col) {
+                final isSel = _checkboxColor == col;
+                return GestureDetector(
+                  onTap: () => setState(() => _checkboxColor = col),
+                  child: Container(
+                    width: 26,
+                    height: 26,
+                    margin: const EdgeInsets.symmetric(horizontal: 3),
+                    decoration: BoxDecoration(
+                      color: col,
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: isSel ? Colors.white : Colors.transparent,
+                        width: 2,
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ],
+        ),
+      );
+    }
+
     final bool isPencil = _activeTool == EditTool.pencil;
     
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: const Color(0xFF0F172A).withOpacity(0.95),
+        color: isDark ? const Color(0xFF1E293B).withOpacity(0.95) : Colors.white.withOpacity(0.95),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.white.withOpacity(0.1)),
+        border: Border.all(
+          color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+          width: 1.2,
+        ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.2),
-            blurRadius: 8,
+            color: Colors.black.withOpacity(isDark ? 0.35 : 0.08),
+            blurRadius: 10,
             offset: const Offset(0, 4),
           ),
         ],
@@ -2083,13 +3014,13 @@ class _EditorScreenState extends State<EditorScreen> {
             children: [
               Icon(
                 isPencil ? Icons.line_weight : Icons.crop_square,
-                color: Colors.white70,
+                color: isDark ? Colors.white70 : const Color(0xFF64748B),
                 size: 18,
               ),
               const SizedBox(width: 8),
               Text(
                 isPencil ? '${getStr('brush_size')}: ${_pencilSize.toInt()}' : '${getStr('eraser_size')}: ${_eraserSize.toInt()}',
-                style: const TextStyle(color: Colors.white, fontSize: 12),
+                style: TextStyle(color: isDark ? Colors.white : const Color(0xFF0F172A), fontSize: 12, fontWeight: FontWeight.bold),
               ),
               Expanded(
                 child: Slider(
@@ -2097,7 +3028,7 @@ class _EditorScreenState extends State<EditorScreen> {
                   min: isPencil ? 1.0 : 5.0,
                   max: isPencil ? 20.0 : 60.0,
                   activeColor: const Color(0xFF6366F1),
-                  inactiveColor: Colors.white24,
+                  inactiveColor: isDark ? Colors.white24 : Colors.grey[300],
                   onChanged: (val) {
                     setState(() {
                       if (isPencil) {
@@ -2271,7 +3202,9 @@ class _EditorScreenState extends State<EditorScreen> {
   Size? _getViewportSize() {
     if (_pdfViewerKey.currentContext == null) return null;
     final renderBox = _pdfViewerKey.currentContext!.findRenderObject() as RenderBox?;
-    return renderBox?.size;
+    if (renderBox == null) return null;
+    // Exclude the 100px bottom padding used for the floating toolbar space
+    return Size(renderBox.size.width, (renderBox.size.height - 100).clamp(1.0, double.infinity));
   }
 
   double _getWPageZoomed() {
@@ -2333,7 +3266,6 @@ class _EditorScreenState extends State<EditorScreen> {
 
     final double fitScale = W_viewport / W_pdf;
     final double W_page_zoomed = W_pdf * fitScale * _zoomLevel;
-    final double H_page_zoomed = H_pdf * fitScale * _zoomLevel;
 
     double scrollX = 0.0;
     double scrollY = 0.0;
@@ -2342,20 +3274,56 @@ class _EditorScreenState extends State<EditorScreen> {
       scrollY = _pdfViewerController.scrollOffset.dy;
     } catch (_) {}
 
+    // Calculate unzoomed cumulative Y offset of pages before the current page
+    double unzoomedCumulativeY = 0.0;
+    const double pageSpacing = 12.0;
+    for (int i = 0; i < pageIndex; i++) {
+      final prevSize = _pdfPageSizes[i];
+      final int prevRot = _pdfPageRotations.length > i ? _pdfPageRotations[i] : 0;
+      final bool prevRotated = prevRot == 90 || prevRot == 270;
+      final double prevW = prevRotated ? prevSize.height : prevSize.width;
+      final double prevH = prevRotated ? prevSize.width : prevSize.height;
+      final double prevFitScale = W_viewport / prevW;
+      unzoomedCumulativeY += prevH * prevFitScale + pageSpacing;
+    }
+
+    // Calculate total unzoomed document height to determine if centering is active
+    double unzoomedTotalHeight = 0.0;
+    for (int i = 0; i < _pdfPageSizes.length; i++) {
+      final size = _pdfPageSizes[i];
+      final int rot = _pdfPageRotations.length > i ? _pdfPageRotations[i] : 0;
+      final bool rotated = rot == 90 || rot == 270;
+      final double w = rotated ? size.height : size.width;
+      final double h = rotated ? size.width : size.height;
+      final double fScale = W_viewport / w;
+      unzoomedTotalHeight += h * fScale;
+      if (i < _pdfPageSizes.length - 1) {
+        unzoomedTotalHeight += pageSpacing;
+      }
+    }
+
+    final double totalZoomedHeight = unzoomedTotalHeight * _zoomLevel;
+
     final double x_page_start = W_viewport > W_page_zoomed
         ? (W_viewport - W_page_zoomed) / 2
         : -scrollX * _zoomLevel;
 
-    final double y_page_start = H_viewport > H_page_zoomed
-        ? (H_viewport - H_page_zoomed) / 2
-        : -scrollY * _zoomLevel;
+    final double y_page_start = totalZoomedHeight < H_viewport
+        ? (H_viewport - totalZoomedHeight) / 2 + unzoomedCumulativeY * _zoomLevel
+        : (unzoomedCumulativeY - scrollY) * _zoomLevel;
 
-    debugPrint('POSITION DEBUG: zoom=$_zoomLevel, fitScale=$fitScale, scroll=($scrollX, $scrollY), viewport=(${W_viewport}x${H_viewport}), pageZoomed=(${W_page_zoomed}x${H_page_zoomed}), pageStart=(${x_page_start}, ${y_page_start})');
+    debugPrint('POSITION DEBUG: zoom=$_zoomLevel, fitScale=$fitScale, scroll=($scrollX, $scrollY), unzoomedCumulativeY=$unzoomedCumulativeY, totalZoomedHeight=$totalZoomedHeight, viewport=(${W_viewport}x${H_viewport}), pageStart=(${x_page_start}, ${y_page_start})');
 
     return Offset(x_page_start, y_page_start);
   }
 
-  Future<void> _loadSignatureFromBytes(Uint8List bytes, {String? defaultLabel}) async {
+  Future<void> _loadSignatureFromBytes(
+    Uint8List bytes, {
+    String? defaultLabel,
+    double? initialRx,
+    double? initialRy,
+    double? initialRw,
+  }) async {
     final codec = await ui.instantiateImageCodec(bytes);
     final frame = await codec.getNextFrame();
 
@@ -2363,38 +3331,52 @@ class _EditorScreenState extends State<EditorScreen> {
     final double H_page_zoomed = _getHPageZoomed();
     final viewportSize = _getViewportSize();
 
-    double initialRx = 0.5;
-    double initialRy = 0.5;
-    double initialRw = 0.3;
+    double calculatedRx = initialRx ?? 0.5;
+    double calculatedRy = initialRy ?? 0.5;
+    double calculatedRw = initialRw ?? 0.3;
 
-    if (viewportSize != null && W_page_zoomed > 0 && H_page_zoomed > 0) {
+    if (initialRx == null && viewportSize != null && W_page_zoomed > 0 && H_page_zoomed > 0) {
       final double W_viewport = viewportSize.width;
       final double H_viewport = viewportSize.height;
-
 
       final Offset pageStart = _getPageStart();
       final double centerXOnPage = W_viewport / 2 - pageStart.dx;
       final double centerYOnPage = H_viewport / 2 - pageStart.dy;
 
       // Normalize to page relative coordinate (0.0 to 1.0)
-      initialRx = (centerXOnPage / W_page_zoomed).clamp(0.0, 1.0);
-      initialRy = (centerYOnPage / H_page_zoomed).clamp(0.0, 1.0);
+      calculatedRx = (centerXOnPage / W_page_zoomed).clamp(0.0, 1.0);
+      calculatedRy = (centerYOnPage / H_page_zoomed).clamp(0.0, 1.0);
 
       // Sizing: Target a screen-space width of 140 logical pixels, clamped to 40% of viewport width
       double targetVisualWidth = 140.0;
       targetVisualWidth = targetVisualWidth.clamp(40.0, W_viewport * 0.4);
-      initialRw = (targetVisualWidth / W_page_zoomed).clamp(0.05, 0.9);
+      calculatedRw = (targetVisualWidth / W_page_zoomed).clamp(0.05, 0.9);
     }
 
     setState(() {
       _signatureBytes = bytes;
       _signatureImage = frame.image;
       _signatureCaption = defaultLabel;
-      _overlayRx = initialRx;
-      _overlayRy = initialRy;
-      _overlayRw = initialRw;
+      _overlayRx = calculatedRx;
+      _overlayRy = calculatedRy;
+      _overlayRw = calculatedRw;
       _overlayRotation = 0.0;
     });
+  }
+
+  Future<void> _drawSignature() async {
+    final processed = await Navigator.push<Uint8List>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => const SignatureDrawScreen(),
+      ),
+    );
+    if (processed != null) {
+      if (!mounted) return;
+      final label = await _promptSignatureLabel(context, appLanguage.value);
+      await SignatureStorage.saveSignature(processed, label: label, process: false);
+      await _loadSignatureFromBytes(processed, defaultLabel: label);
+    }
   }
 
   Future<void> _scanSignatureFromCamera() async {
@@ -2633,6 +3615,38 @@ class _EditorScreenState extends State<EditorScreen> {
     }
   }
 
+  Future<void> _deleteSignatureFromSheet(String path, StateSetter setSheetState, List<File> list) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => Directionality(
+        textDirection: appLanguage.value == 'he' ? TextDirection.rtl : TextDirection.ltr,
+        child: AlertDialog(
+          title: Text(getStr('delete_signature')),
+          content: Text(getStr('confirm_delete_signature')),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx, false),
+              child: Text(getStr('cancel')),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx, true),
+              style: TextButton.styleFrom(foregroundColor: Colors.red),
+              child: Text(getStr('delete')),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirm == true) {
+      await SignatureStorage.deleteSignature(path);
+      final updated = await SignatureStorage.getSignatures();
+      setSheetState(() {
+        list.clear();
+        list.addAll(updated);
+      });
+    }
+  }
+
   Future<void> _showSignatureSelectionSheet() async {
     final List<File> savedSignatures = await SignatureStorage.getSignatures();
 
@@ -2642,120 +3656,203 @@ class _EditorScreenState extends State<EditorScreen> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (context) {
-        return Directionality(
-          textDirection: appLanguage.value == 'he' ? TextDirection.rtl : TextDirection.ltr,
-          child: SafeArea(
-            child: SingleChildScrollView(
-              child: Padding(
-                padding: const EdgeInsets.all(16.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                    getStr('select_or_add'),
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                    children: [
-                      ElevatedButton.icon(
-                        onPressed: () async {
-                          Navigator.pop(context);
-                          await _scanSignatureFromCamera();
-                        },
-                        icon: const Icon(Icons.camera_alt),
-                        label: Text(getStr('camera')),
-                      ),
-                      ElevatedButton.icon(
-                        onPressed: () async {
-                          Navigator.pop(context);
-                          await _pickSignatureFromGallery();
-                        },
-                        icon: const Icon(Icons.photo_library),
-                        label: Text(getStr('gallery')),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  const Divider(),
-                  const SizedBox(height: 8),
-                  Text(
-                    getStr('saved_signatures'),
-                    style: const TextStyle(fontSize: 14, color: Colors.grey),
-                  ),
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    height: 120,
-                    child: savedSignatures.isEmpty
-                        ? Center(
-                            child: Text(
-                              getStr('no_saved_device'),
-                              style: const TextStyle(color: Colors.grey),
-                            ),
-                          )
-                        : ListView.builder(
-                            scrollDirection: Axis.horizontal,
-                            itemCount: savedSignatures.length,
-                            itemBuilder: (context, index) {
-                              final file = savedSignatures[index];
-                              final label = getSignatureLabel(file, appLanguage.value);
-                              return GestureDetector(
-                                onTap: () async {
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            return Directionality(
+              textDirection: appLanguage.value == 'he' ? TextDirection.rtl : TextDirection.ltr,
+              child: SafeArea(
+                child: SingleChildScrollView(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16.0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          getStr('select_or_add'),
+                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 16),
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              ElevatedButton.icon(
+                                onPressed: () async {
                                   Navigator.pop(context);
-                                  final bytes = await file.readAsBytes();
-                                  _loadSignatureFromBytes(bytes);
+                                  await _drawSignature();
                                 },
-                                child: Card(
-                                  clipBehavior: Clip.antiAlias,
-                                  elevation: 3,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: SizedBox(
-                                    width: 120,
-                                    child: Column(
-                                      children: [
-                                        Expanded(
-                                          child: Padding(
-                                            padding: const EdgeInsets.all(8.0),
-                                            child: Image.file(
-                                              file,
-                                              fit: BoxFit.contain,
-                                            ),
-                                          ),
-                                        ),
-                                        Container(
-                                          width: double.infinity,
-                                          color: Colors.grey[100],
-                                          padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 6),
-                                          child: Text(
-                                            label,
-                                            textAlign: TextAlign.center,
-                                            style: const TextStyle(
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.bold,
-                                              color: Colors.black87,
-                                            ),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ),
-                                      ],
+                                icon: const Icon(Icons.draw_rounded, color: Color(0xFF2563EB)),
+                                label: Text(getStr('add_by_drawing')),
+                              ),
+                              const SizedBox(width: 8),
+                              ElevatedButton.icon(
+                                onPressed: () async {
+                                  Navigator.pop(context);
+                                  await _scanSignatureFromCamera();
+                                },
+                                icon: const Icon(Icons.camera_alt),
+                                label: Text(getStr('camera')),
+                              ),
+                              const SizedBox(width: 8),
+                              ElevatedButton.icon(
+                                onPressed: () async {
+                                  Navigator.pop(context);
+                                  await _pickSignatureFromGallery();
+                                },
+                                icon: const Icon(Icons.photo_library),
+                                label: Text(getStr('gallery')),
+                              ),
+                              const SizedBox(width: 8),
+                              ElevatedButton.icon(
+                                onPressed: () async {
+                                  final isPro = IapService.instance.isPro.value;
+                                  if (!isPro) {
+                                    Navigator.pop(context);
+                                    PremiumPaywall.show(context);
+                                    return;
+                                  }
+                                  Navigator.pop(context);
+                                  final stampBytes = await Navigator.push<Uint8List>(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (context) => const BusinessStampGeneratorScreen(),
                                     ),
-                                  ),
+                                  );
+                                  if (stampBytes != null) {
+                                    _loadSignatureFromBytes(stampBytes);
+                                  }
+                                },
+                                icon: const Icon(Icons.verified_outlined, color: Color(0xFF38BDF8)),
+                                label: Row(
+                                  children: [
+                                    Text(getStr('business_stamp_generator')),
+                                    const SizedBox(width: 4),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                                      decoration: BoxDecoration(
+                                        gradient: const LinearGradient(colors: [Color(0xFF6366F1), Color(0xFF38BDF8)]),
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      child: const Text('PRO', style: TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.bold)),
+                                    ),
+                                  ],
                                 ),
-                              );
-                            },
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF1E293B),
+                                  foregroundColor: Colors.white,
+                                ),
+                              ),
+                            ],
                           ),
+                        ),
+                        const SizedBox(height: 16),
+                        const Divider(),
+                        const SizedBox(height: 8),
+                        Text(
+                          getStr('saved_signatures'),
+                          style: const TextStyle(fontSize: 14, color: Colors.grey),
+                        ),
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          height: 125,
+                          child: savedSignatures.isEmpty
+                              ? Center(
+                                  child: Text(
+                                    getStr('no_saved_device'),
+                                    style: const TextStyle(color: Colors.grey),
+                                  ),
+                                )
+                              : ListView.builder(
+                                  scrollDirection: Axis.horizontal,
+                                  itemCount: savedSignatures.length,
+                                  itemBuilder: (context, index) {
+                                    final file = savedSignatures[index];
+                                    final label = getSignatureLabel(file, appLanguage.value);
+                                    return GestureDetector(
+                                      onTap: () async {
+                                        Navigator.pop(context);
+                                        final bytes = await file.readAsBytes();
+                                        _loadSignatureFromBytes(bytes);
+                                      },
+                                      onLongPress: () => _deleteSignatureFromSheet(file.path, setSheetState, savedSignatures),
+                                      child: Card(
+                                        clipBehavior: Clip.antiAlias,
+                                        color: Colors.white,
+                                        elevation: 2,
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(14),
+                                          side: const BorderSide(color: Color(0xFFE2E8F0), width: 1.2),
+                                        ),
+                                        child: SizedBox(
+                                          width: 125,
+                                          child: Stack(
+                                            children: [
+                                              Column(
+                                                children: [
+                                                  Expanded(
+                                                    child: Container(
+                                                      color: Colors.white,
+                                                      padding: const EdgeInsets.all(8.0),
+                                                      child: Center(
+                                                        child: Image.file(
+                                                          file,
+                                                          fit: BoxFit.contain,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  Container(
+                                                    width: double.infinity,
+                                                    color: const Color(0xFFF8FAFC),
+                                                    padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 6),
+                                                    child: Text(
+                                                      label,
+                                                      textAlign: TextAlign.center,
+                                                      style: const TextStyle(
+                                                        fontSize: 10,
+                                                        fontWeight: FontWeight.bold,
+                                                        color: Color(0xFF0F172A),
+                                                      ),
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow.ellipsis,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                              // Delete stamp button (Free feature for all users)
+                                              Positioned(
+                                                top: 4,
+                                                right: 4,
+                                                child: InkWell(
+                                                  onTap: () => _deleteSignatureFromSheet(file.path, setSheetState, savedSignatures),
+                                                  child: Container(
+                                                    padding: const EdgeInsets.all(4),
+                                                    decoration: BoxDecoration(
+                                                      color: Colors.red.withOpacity(0.85),
+                                                      shape: BoxShape.circle,
+                                                    ),
+                                                    child: const Icon(Icons.close, color: Colors.white, size: 12),
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
-            ),
-          ),
+            );
+          },
         );
       },
     );
@@ -2955,6 +4052,232 @@ class _EditorScreenState extends State<EditorScreen> {
               child: Text(getStr('save')),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _applyBatchSigning(BatchSignConfig config) async {
+    setState(() => _isProcessing = true);
+    try {
+      final sfDoc = sf.PdfDocument(inputBytes: currentPdfBytes);
+      final targetPages = config.getTargetPages();
+      final sfBitmap = sf.PdfBitmap(config.signatureBytes);
+
+      for (final p in targetPages) {
+        if (p >= 1 && p <= sfDoc.pages.count) {
+          final page = sfDoc.pages[p - 1];
+          final double pageWidth = page.size.width;
+          final double pageHeight = page.size.height;
+          
+          final double sigWidth = pageWidth * config.relativeWidth;
+          final double sigHeight = sigWidth * (sfBitmap.height / sfBitmap.width);
+          const double margin = 20.0;
+
+          double x = margin;
+          double y = pageHeight - sigHeight - margin;
+
+          switch (config.corner) {
+            case BatchPlacementCorner.bottomLeft:
+              x = margin;
+              y = pageHeight - sigHeight - margin;
+              break;
+            case BatchPlacementCorner.bottomRight:
+              x = pageWidth - sigWidth - margin;
+              y = pageHeight - sigHeight - margin;
+              break;
+            case BatchPlacementCorner.bottomCenter:
+              x = (pageWidth - sigWidth) / 2;
+              y = pageHeight - sigHeight - margin;
+              break;
+            case BatchPlacementCorner.topLeft:
+              x = margin;
+              y = margin;
+              break;
+            case BatchPlacementCorner.topRight:
+              x = pageWidth - sigWidth - margin;
+              y = margin;
+              break;
+          }
+
+          page.graphics.drawImage(sfBitmap, ui.Rect.fromLTWH(x, y, sigWidth, sigHeight));
+        }
+      }
+
+      final resultBytes = Uint8List.fromList(sfDoc.saveSync());
+      sfDoc.dispose();
+
+      // Save to temp history
+      final tempDir = await getTemporaryDirectory();
+      final historyPath = '${tempDir.path}/history_batch_${DateTime.now().millisecondsSinceEpoch}.pdf';
+      await File(historyPath).writeAsBytes(resultBytes);
+
+      setState(() {
+        _currentPdfBytes = resultBytes;
+        _pdfHistoryPaths.add(historyPath);
+        _pdfUpdateCounter++;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(getStr('apply_batch_sign')),
+          backgroundColor: Colors.green,
+        ),
+      );
+    } catch (e) {
+      debugPrint('Batch signing error: $e');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${getStr('error')}: $e'), backgroundColor: Colors.red),
+      );
+    } finally {
+      setState(() => _isProcessing = false);
+    }
+  }
+
+  Future<void> _exportPagesAsJpg() async {
+    setState(() => _isProcessing = true);
+    try {
+      final images = await PdfToolsService.pdfToImages(currentPdfBytes);
+      final tempDir = await getTemporaryDirectory();
+      final List<XFile> xFiles = [];
+
+      for (int i = 0; i < images.length; i++) {
+        final imgFile = File('${tempDir.path}/page_${i + 1}_${DateTime.now().millisecondsSinceEpoch}.jpg');
+        await imgFile.writeAsBytes(images[i]);
+        xFiles.add(XFile(imgFile.path));
+      }
+
+      if (xFiles.isNotEmpty) {
+        await Share.shareXFiles(xFiles, text: getStr('export_as_images'));
+      }
+    } catch (e) {
+      debugPrint('Export JPG error: $e');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${getStr('error')}: $e'), backgroundColor: Colors.red),
+      );
+    } finally {
+      setState(() => _isProcessing = false);
+    }
+  }
+
+  void _showPdfToolsBottomSheet(BuildContext context) {
+    final isPro = IapService.instance.isPro.value;
+    final isRtl = appLanguage.value == 'he';
+
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) => Directionality(
+        textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.auto_fix_high, color: Color(0xFF6366F1)),
+                      const SizedBox(width: 8),
+                      Text(
+                        getStr('pdf_tools'),
+                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(colors: [Color(0xFF6366F1), Color(0xFF38BDF8)]),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: const Text('PRO', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(),
+                ListTile(
+                  leading: const Icon(Icons.auto_awesome, color: Color(0xFF38BDF8)),
+                  title: Text(getStr('batch_sign_title')),
+                  subtitle: Text(isRtl ? 'חתימה או ראשי תיבות על כל העמודים בלחיצה אחת' : 'Apply signature or initials across pages'),
+                  onTap: () async {
+                    Navigator.pop(sheetContext);
+                    if (!isPro) {
+                      PremiumPaywall.show(context);
+                      return;
+                    }
+                    final config = await BatchSignDialog.show(context, _pdfViewerController.pageCount, currentPdfBytes);
+                    if (config != null) {
+                      _applyBatchSigning(config);
+                    }
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.water_drop_outlined, color: Color(0xFF38BDF8)),
+                  title: Text(getStr('add_watermark_title')),
+                  subtitle: Text(isRtl ? 'הוספת סימן מים (סודי, טיוטה, נאמן למקור)' : 'Add custom watermark with opacity & angle'),
+                  onTap: () async {
+                    Navigator.pop(sheetContext);
+                    if (!isPro) {
+                      PremiumPaywall.show(context);
+                      return;
+                    }
+                    final result = await WatermarkEditorDialog.show(context, currentPdfBytes, _pdfViewerController.pageCount);
+                    if (result != null) {
+                      setState(() {
+                        _currentPdfBytes = result;
+                        _pdfUpdateCounter++;
+                      });
+                    }
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.compress, color: Color(0xFF38BDF8)),
+                  title: Text(getStr('pdf_compressor_title')),
+                  subtitle: Text(isRtl ? 'דחיסה והקטנת גודל הקובץ (יעד <2MB)' : 'Reduce file size with target presets'),
+                  onTap: () async {
+                    Navigator.pop(sheetContext);
+                    if (!isPro) {
+                      PremiumPaywall.show(context);
+                      return;
+                    }
+                    final result = await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => PdfCompressorScreen(
+                          initialPdfBytes: currentPdfBytes,
+                          initialFileName: widget.pdfName,
+                        ),
+                      ),
+                    );
+                    if (result is Uint8List) {
+                      setState(() {
+                        _currentPdfBytes = result;
+                        _pdfUpdateCounter++;
+                      });
+                    }
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.photo_library_outlined, color: Color(0xFF38BDF8)),
+                  title: Text(getStr('export_as_images')),
+                  subtitle: Text(isRtl ? 'ייצוא עמודי המסמך לתמונות JPG' : 'Export document pages as high-quality JPGs'),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    if (!isPro) {
+                      PremiumPaywall.show(context);
+                      return;
+                    }
+                    _exportPagesAsJpg();
+                  },
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -3241,7 +4564,49 @@ class _EditorScreenState extends State<EditorScreen> {
                 );
               },
             ),
+            ValueListenableBuilder<bool>(
+              valueListenable: IapService.instance.isPro,
+              builder: (builderContext, isProUnlocked, child) {
+                return IconButton(
+                  icon: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Icon(
+                        Icons.auto_fix_high,
+                        color: isProUnlocked ? null : const Color(0xFF38BDF8),
+                      ),
+                      if (!isProUnlocked)
+                        Positioned(
+                          right: -4,
+                          top: -4,
+                          child: Container(
+                            padding: const EdgeInsets.all(2),
+                            decoration: const BoxDecoration(
+                              color: Color(0xFF4F46E5),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(Icons.star, size: 8, color: Colors.white),
+                          ),
+                        ),
+                    ],
+                  ),
+                  onPressed: () {
+                    if (isProUnlocked) {
+                      _showPdfToolsBottomSheet(context);
+                    } else {
+                      PremiumPaywall.show(context);
+                    }
+                  },
+                  tooltip: getStr('pdf_tools'),
+                );
+              },
+            ),
             if (_pdfHistoryPaths.isNotEmpty || _signatureBytes != null) ...[
+              IconButton(
+                icon: const Icon(Icons.share),
+                onPressed: _isProcessing ? null : _saveAndShare,
+                tooltip: getStr('share_document'),
+              ),
               IconButton(
                 icon: const Icon(Icons.save),
                 onPressed: _isProcessing ? null : _saveDocument,
@@ -3266,6 +4631,9 @@ class _EditorScreenState extends State<EditorScreen> {
                       key: _boundaryKey,
                       child: Container(
                         key: _pdfViewerKey,
+                        // Bottom padding ensures the floating toolbar doesn't
+                        // cover the last page content when scrolled to the end
+                        padding: const EdgeInsets.only(bottom: 100),
                         child: Directionality(
                           textDirection: TextDirection.ltr,
                           child: SfPdfViewer.memory(
@@ -3285,23 +4653,15 @@ class _EditorScreenState extends State<EditorScreen> {
                                   final double pdfWidth = _pdfPageSizes[pageIndex].width;
                                   final double pdfHeight = _pdfPageSizes[pageIndex].height;
                                   final int rotation = _pdfPageRotations.length > pageIndex ? _pdfPageRotations[pageIndex] : 0;
+                                  final bool isRotated = rotation == 90 || rotation == 270;
+                                  final double visualWidth = isRotated ? pdfHeight : pdfWidth;
+                                  final double visualHeight = isRotated ? pdfWidth : pdfHeight;
 
                                   if (_signatureBytes != null) {
                                     setState(() {
-                                      double x = details.pagePosition.dx;
-                                      double y = details.pagePosition.dy;
-                                      double rx = x / pdfWidth;
-                                      double ry = y / pdfHeight;
-                                      if (rotation == 90) {
-                                        rx = (pdfHeight - y) / pdfHeight;
-                                        ry = x / pdfWidth;
-                                      } else if (rotation == 180) {
-                                        rx = (pdfWidth - x) / pdfWidth;
-                                        ry = (pdfHeight - y) / pdfHeight;
-                                      } else if (rotation == 270) {
-                                        rx = y / pdfHeight;
-                                        ry = (pdfWidth - x) / pdfWidth;
-                                      }
+                                      // details.pagePosition is in visual page space
+                                      final double rx = (details.pagePosition.dx / visualWidth).clamp(0.0, 1.0);
+                                      final double ry = (details.pagePosition.dy / visualHeight).clamp(0.0, 1.0);
                                       _overlayRx = rx;
                                       _overlayRy = ry;
                                     });
@@ -3521,6 +4881,17 @@ class _EditorScreenState extends State<EditorScreen> {
                   ),
                 ),
 
+              // Checkbox Placement Tap Overlay
+              if (_activeTool == EditTool.checkbox)
+                Positioned.fill(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onTapDown: (details) {
+                      _placeCheckboxMarkAt(details.localPosition);
+                    },
+                  ),
+                ),
+
               // Active Signature Overlay (Editable)
               if (_signatureBytes != null && _signatureImage != null)
                 Positioned(
@@ -3543,8 +4914,9 @@ class _EditorScreenState extends State<EditorScreen> {
                         final double deltaRx = delta.dx / W_page_zoomed;
                         final double deltaRy = delta.dy / H_page_zoomed;
 
+                        final double rawRy = (_baseRy + deltaRy).clamp(0.0, 1.0);
                         _overlayRx = (_baseRx + deltaRx).clamp(0.0, 1.0);
-                        _overlayRy = (_baseRy + deltaRy).clamp(0.0, 1.0);
+                        _overlayRy = _snapToSignatureLine(rawRy);
                       });
                     },
                     child: Transform.rotate(
@@ -3740,7 +5112,7 @@ class _EditorScreenState extends State<EditorScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (_activeTool == EditTool.pencil || _activeTool == EditTool.eraser) ...[
+                    if (_activeTool == EditTool.pencil || _activeTool == EditTool.eraser || _activeTool == EditTool.checkbox) ...[
                       _buildToolSettingsPanel(),
                       const SizedBox(height: 10),
                     ],
@@ -4267,7 +5639,7 @@ class _SignatureCropEditorScreenState extends State<SignatureCropEditorScreen> {
                       Expanded(
                         flex: 4,
                         child: Container(
-                          color: const Color(0xFF121212),
+                          color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF0F172A) : const Color(0xFFE2E8F0),
                           width: double.infinity,
                           child: LayoutBuilder(
                             builder: (context, constraints) {
@@ -4394,7 +5766,7 @@ class _SignatureCropEditorScreenState extends State<SignatureCropEditorScreen> {
                         flex: 3,
                         child: Container(
                           padding: const EdgeInsets.all(16),
-                          color: Colors.white,
+                          color: Theme.of(context).colorScheme.surface,
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
@@ -4721,9 +6093,10 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
 
                       return Card(
                         margin: const EdgeInsets.only(bottom: 12),
-                        elevation: 2,
+                        elevation: 1,
                         shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
+                          borderRadius: BorderRadius.circular(16),
+                          side: BorderSide(color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF334155) : const Color(0xFFEEF2F6)),
                         ),
                         child: ListTile(
                           contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -4748,7 +6121,7 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               IconButton(
-                                icon: const Icon(Icons.share, color: Color(0xFF4F46E5)),
+                                icon: Icon(Icons.share, color: Theme.of(context).colorScheme.primary),
                                 onPressed: () {
                                   Share.shareXFiles([XFile(file.path)]);
                                 },
@@ -5078,4 +6451,99 @@ class DrawingPainter extends CustomPainter {
   bool shouldRepaint(covariant DrawingPainter oldDelegate) {
     return true;
   }
+}
+
+Widget _buildStampIcon({bool isActive = true, double size = 24, Color? color}) {
+  return SizedBox(
+    width: size,
+    height: size,
+    child: CustomPaint(
+      painter: StampPainter(
+        color: color ?? (isActive ? Colors.white : Colors.white70),
+      ),
+    ),
+  );
+}
+
+class StampPainter extends CustomPainter {
+  final Color color;
+
+  StampPainter({required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    final double w = size.width;
+    final double h = size.height;
+
+    // 1. Draw the top circular handle
+    final double handleRadius = w * 0.16;
+    canvas.drawCircle(Offset(w / 2, h * 0.22), handleRadius, paint);
+
+    // 2. Draw the stem/neck and base plate
+    final path = Path()
+      ..moveTo(w * 0.44, h * 0.38)
+      ..lineTo(w * 0.44, h * 0.58)
+      ..lineTo(w * 0.18, h * 0.58)
+      ..lineTo(w * 0.18, h * 0.72)
+      ..lineTo(w * 0.82, h * 0.72)
+      ..lineTo(w * 0.82, h * 0.58)
+      ..lineTo(w * 0.56, h * 0.58)
+      ..lineTo(w * 0.56, h * 0.38);
+    canvas.drawPath(path, paint);
+
+    // 3. Draw the stamped dotted box at the bottom
+    final printPaint = Paint()
+      ..color = color.withOpacity(0.8)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2;
+
+    final double rectLeft = w * 0.24;
+    final double rectRight = w * 0.76;
+    final double rectTop = h * 0.82;
+    final double rectBottom = h * 0.96;
+
+    _drawDashedLine(canvas, Offset(rectLeft, rectTop), Offset(rectRight, rectTop), printPaint);
+    _drawDashedLine(canvas, Offset(rectRight, rectTop), Offset(rectRight, rectBottom), printPaint);
+    _drawDashedLine(canvas, Offset(rectRight, rectBottom), Offset(rectLeft, rectBottom), printPaint);
+    _drawDashedLine(canvas, Offset(rectLeft, rectBottom), Offset(rectLeft, rectTop), printPaint);
+
+    // Draw a tiny checkmark inside the stamp print
+    final checkPaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5
+      ..strokeCap = StrokeCap.round;
+    
+    final checkPath = Path()
+      ..moveTo(w * 0.42, h * 0.88)
+      ..lineTo(w * 0.48, h * 0.93)
+      ..lineTo(w * 0.58, h * 0.85);
+    canvas.drawPath(checkPath, checkPaint);
+  }
+
+  void _drawDashedLine(Canvas canvas, Offset p1, Offset p2, Paint paint) {
+    const double dashWidth = 2.0;
+    const double dashSpace = 2.0;
+    final double distance = (p2 - p1).distance;
+    final Offset direction = (p2 - p1) / distance;
+    double currentDistance = 0.0;
+    while (currentDistance < distance) {
+      canvas.drawLine(
+        p1 + direction * currentDistance,
+        p1 + direction * min(currentDistance + dashWidth, distance),
+        paint,
+      );
+      currentDistance += dashWidth + dashSpace;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

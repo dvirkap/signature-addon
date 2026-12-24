@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="he">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FreeSign Local Converter</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Assistant:wght@300;400;600;700&family=Heebo:wght@300;400;600;700&family=Rubik:wght@400;600;700&family=Frank+Ruhl+Libre:wght@400;700&family=David+Libre:wght@400;700&family=Alef:wght@400;700&family=Varela+Round&family=Secular+One&display=swap" rel="stylesheet">
+  <style>
+    body {
+      margin: 0;
+      padding: 0;
+      background: #ffffff;
+      font-family: 'Assistant', 'Heebo', sans-serif;
+      overflow: auto;
+    }
+    #conversion-container {
+      width: 850px;
+      min-height: 100vh;
+      box-sizing: border-box;
+      background: #ffffff;
+    }
+  </style>
+  <script src="libs/pdf-lib.min.js"></script>
+  <script src="libs/jszip.min.js"></script>
+  <script src="libs/docx-preview.min.js"></script>
+  <script src="libs/xlsx.full.min.js"></script>
+  <script src="libs/html2canvas.min.js"></script>
+  <script src="local_office_engine.js"></script>
+</head>
+<body>
+  <div id="conversion-container"></div>
+
+  <script>
+    let incomingChunks = [];
+    let targetFileName = '';
+
+    function sendToFlutter(obj) {
+      if (window.FlutterOfficeBridge && typeof window.FlutterOfficeBridge.postMessage === 'function') {
+        window.FlutterOfficeBridge.postMessage(JSON.stringify(obj));
+      } else {
+        console.log("FlutterOfficeBridge:", obj);
+      }
+    }
+
+    window.initFileBuffer = function(fileName) {
+      incomingChunks = [];
+      targetFileName = fileName || 'document.docx';
+    };
+
+    window.appendFileChunk = function(chunk) {
+      incomingChunks.push(chunk);
+    };
+
+    function base64ToUint8Array(base64) {
+      const binaryString = atob(base64);
+      const len = binaryString.length;
+      const bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i++) {
+        bytes[i] = binaryString.charCodeAt(i);
+      }
+      return bytes;
+    }
+
+    function uint8ArrayToBase64(bytes) {
+      let binary = '';
+      const len = bytes.byteLength;
+      for (let i = 0; i < len; i++) {
+        binary += String.fromCharCode(bytes[i]);
+      }
+      return btoa(binary);
+    }
+
+    window.processBufferedFile = async function() {
+      try {
+        sendToFlutter({ status: 'progress', message: 'מפענח מסמך במכשיר...' });
+        
+        const fullBase64 = incomingChunks.join('');
+        incomingChunks = []; // Free memory
+        
+        const fileBytes = base64ToUint8Array(fullBase64);
+        
+        const onProgress = (msg) => {
+          sendToFlutter({ status: 'progress', message: msg });
+        };
+
+        const pdfBytes = await LocalOfficeEngine.convertToPdf(fileBytes, targetFileName, onProgress);
+        
+        sendToFlutter({ status: 'progress', message: 'אורז קובץ PDF סופי...' });
+        
+        const base64Pdf = uint8ArrayToBase64(pdfBytes);
+        const CHUNK_SIZE = 128 * 1024; // 128KB chunks
+        const totalChunks = Math.ceil(base64Pdf.length / CHUNK_SIZE);
+        
+        for (let i = 0; i < totalChunks; i++) {
+          const chunk = base64Pdf.substring(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
+          sendToFlutter({
+            status: 'chunk',
+            index: i,
+            total: totalChunks,
+            chunk: chunk
+          });
+        }
+        
+        sendToFlutter({ status: 'done', totalChunks: totalChunks });
+      } catch (err) {
+        console.error("Conversion error:", err);
+        sendToFlutter({ status: 'error', error: err.message || err.toString() });
+      }
+    };
+
+    window.startConversion = async function(base64Data, fileName) {
+      window.initFileBuffer(fileName);
+      window.appendFileChunk(base64Data);
+      await window.processBufferedFile();
+    };
+
+    // Signal that the converter engine is ready
+    window.addEventListener('DOMContentLoaded', () => {
+      sendToFlutter({ status: 'ready' });
+    });
+  </script>
+</body>
+</html>

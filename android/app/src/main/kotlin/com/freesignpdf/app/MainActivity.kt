@@ -13,7 +13,7 @@ import java.io.InputStream
 
 class MainActivity : FlutterActivity() {
     private val CHANNEL = "com.freesignpdf.app/intent"
-    private var intentData: Map<String, String>? = null
+    private var intentData: Map<String, Any>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -65,7 +65,7 @@ class MainActivity : FlutterActivity() {
         val action = intent.action
         val type = intent.type
         
-        if (Intent.ACTION_VIEW == action && type != null && type == "application/pdf") {
+        if (Intent.ACTION_VIEW == action) {
             val uri = intent.data ?: return
             val fileName = getFileName(uri) ?: "document.pdf"
             val file = copyUriToTempFile(uri, fileName) ?: return
@@ -74,6 +74,41 @@ class MainActivity : FlutterActivity() {
                 "filePath" to file.absolutePath,
                 "fileName" to fileName
             )
+        } else if (Intent.ACTION_SEND == action) {
+            val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            if (uri != null) {
+                val fileName = getFileName(uri) ?: if (type?.startsWith("image/") == true) "shared_image.jpg" else "document.pdf"
+                val file = copyUriToTempFile(uri, fileName)
+                if (file != null) {
+                    if (type != null && type.startsWith("image/")) {
+                        intentData = mapOf(
+                            "sharedImages" to listOf(file.absolutePath)
+                        )
+                    } else {
+                        intentData = mapOf(
+                            "filePath" to file.absolutePath,
+                            "fileName" to fileName
+                        )
+                    }
+                }
+            }
+        } else if (Intent.ACTION_SEND_MULTIPLE == action && type != null && type.startsWith("image/")) {
+            val uris = intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+            if (uris != null) {
+                val filePaths = mutableListOf<String>()
+                for (uri in uris) {
+                    val fileName = getFileName(uri) ?: "shared_image.jpg"
+                    val file = copyUriToTempFile(uri, fileName)
+                    if (file != null) {
+                        filePaths.add(file.absolutePath)
+                    }
+                }
+                if (filePaths.isNotEmpty()) {
+                    intentData = mapOf(
+                        "sharedImages" to filePaths
+                    )
+                }
+            }
         }
     }
 

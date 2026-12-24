@@ -74,3 +74,6 @@ windows/flutter/Generated.cmake
 
 android/app/*.jks
 android/*.jks
+
+*.apk
+*.aab
