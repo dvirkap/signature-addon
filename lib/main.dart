@@ -33,7 +33,7 @@ import 'incoming_document_context.dart';
 import 'app_theme.dart';
 import 'ui_components.dart';
 
-const String kAppVersion = '1.9.0';
+const String kAppVersion = '1.9.1';
 
 final ValueNotifier<String> appLanguage = ValueNotifier('he');
 final ValueNotifier<ThemeMode> appThemeMode = ValueNotifier(ThemeMode.light);
