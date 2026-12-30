@@ -40,3 +40,8 @@ Key routing rules:
 - Save progress → invoke /context-save
 - Resume context → invoke /context-restore
 - Author a backlog-ready spec/issue → invoke /spec
+
+## Git Workflow (REQUIRED)
+
+- Always commit and push (`git add`, `git commit`, `git push`) every verified code change made in this repository after tests pass.
+- Never commit secrets (`play-service-account.json`, `*.jks`) or release binaries (`*.apk`, `*.aab`).

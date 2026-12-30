@@ -190,6 +190,9 @@ class AppEmptyState extends StatelessWidget {
   final String? secondaryActionLabel;
   final IconData? secondaryActionIcon;
   final VoidCallback? onSecondaryAction;
+  final String? tertiaryActionLabel;
+  final IconData? tertiaryActionIcon;
+  final VoidCallback? onTertiaryAction;
   final bool bordered;
 
   const AppEmptyState({
@@ -203,6 +206,9 @@ class AppEmptyState extends StatelessWidget {
     this.secondaryActionLabel,
     this.secondaryActionIcon,
     this.onSecondaryAction,
+    this.tertiaryActionLabel,
+    this.tertiaryActionIcon,
+    this.onTertiaryAction,
     this.bordered = true,
   });
 
@@ -260,6 +266,12 @@ class AppEmptyState extends StatelessWidget {
                   onPressed: onSecondaryAction,
                   icon: Icon(secondaryActionIcon ?? Icons.camera_alt_outlined, size: 18),
                   label: Text(secondaryActionLabel!),
+                ),
+              if (tertiaryActionLabel != null && onTertiaryAction != null)
+                OutlinedButton.icon(
+                  onPressed: onTertiaryAction,
+                  icon: Icon(tertiaryActionIcon ?? Icons.photo_library_outlined, size: 18),
+                  label: Text(tertiaryActionLabel!),
                 ),
             ],
           ),

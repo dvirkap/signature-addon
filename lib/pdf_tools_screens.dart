@@ -10,6 +10,7 @@ import 'document_scan_editor.dart';
 import 'iap_service.dart';
 import 'main.dart'; // getStr, appLanguage, isRtl, formatFileSize
 import 'office_conversion_service.dart';
+import 'page_editor.dart';
 import 'pdf_tools_service.dart';
 import 'ui_components.dart';
 
@@ -748,6 +749,7 @@ class ImagesToPdfScreen extends StatefulWidget {
 
 class _ImagesToPdfScreenState extends State<ImagesToPdfScreen> {
   final List<Uint8List> _images = [];
+  final List<PageScanMetadata?> _scanMeta = [];
   bool _isConverting = false;
 
   Future<void> _pickImages() async {
@@ -756,27 +758,50 @@ class _ImagesToPdfScreenState extends State<ImagesToPdfScreen> {
     if (picked.isNotEmpty) {
       for (final xfile in picked) {
         final bytes = await xfile.readAsBytes();
-        setState(() => _images.add(bytes));
+        setState(() {
+          _images.add(bytes);
+          _scanMeta.add(PageScanMetadata(
+            originalBytes: bytes,
+            corners: const [
+              Offset(0.0, 0.0),
+              Offset(1.0, 0.0),
+              Offset(0.0, 1.0),
+              Offset(1.0, 1.0),
+            ],
+            filter: 'original',
+            rotation: 0,
+          ));
+        });
       }
     }
   }
 
   Future<void> _editCropDeskew(int index) async {
+    final meta = index < _scanMeta.length ? _scanMeta[index] : null;
     final dynamic result = await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => DocumentScanEditorScreen(imageBytes: _images[index]),
+        builder: (context) => DocumentScanEditorScreen(
+          imageBytes: meta?.originalBytes ?? _images[index],
+          initialCorners: meta?.corners,
+          initialFilter: meta?.filter,
+          initialRotation: meta?.rotation,
+        ),
       ),
     );
     if (result != null) {
-      Uint8List? newBytes;
       if (result is ScanEditorResult) {
-        newBytes = result.processedBytes;
+        setState(() {
+          _images[index] = result.processedBytes;
+          _scanMeta[index] = PageScanMetadata(
+            originalBytes: result.originalBytes,
+            corners: result.corners,
+            filter: result.filter,
+            rotation: result.rotation,
+          );
+        });
       } else if (result is Uint8List) {
-        newBytes = result;
-      }
-      if (newBytes != null) {
-        setState(() => _images[index] = newBytes!);
+        setState(() => _images[index] = result);
       }
     }
   }
@@ -787,7 +812,15 @@ class _ImagesToPdfScreenState extends State<ImagesToPdfScreen> {
 
     try {
       final pdfBytes = await PdfToolsService.imagesToPdf(_images);
-      if (mounted) Navigator.pop(context, pdfBytes);
+      if (mounted) {
+        Navigator.pop(
+          context,
+          PageEditorResult(
+            pdfBytes: pdfBytes,
+            pageScanMetadata: List<PageScanMetadata?>.from(_scanMeta),
+          ),
+        );
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -909,7 +942,12 @@ class _ImagesToPdfScreenState extends State<ImagesToPdfScreen> {
                                               ),
                                               child: Icon(Icons.delete_outline, color: c.danger, size: 16),
                                             ),
-                                            onPressed: () => setState(() => _images.removeAt(index)),
+                                            onPressed: () => setState(() {
+                                              _images.removeAt(index);
+                                              if (index < _scanMeta.length) {
+                                                _scanMeta.removeAt(index);
+                                              }
+                                            }),
                                             tooltip: getStr('delete'),
                                           ),
                                         ),

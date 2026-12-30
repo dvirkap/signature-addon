@@ -1,18 +1,63 @@
 import 'dart:io';
-import 'dart:typed_data';
+import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
-import 'package:image_picker/image_picker.dart';
-import 'app_theme.dart';
-import 'main.dart';
-import 'document_scan_editor.dart';
-import 'package:pdfx/pdfx.dart' as pdfx;
-import 'package:flutter_doc_scanner/flutter_doc_scanner.dart';
-import 'premium_paywall.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_doc_scanner/flutter_doc_scanner.dart';
+import 'package:image/image.dart' as img;
+import 'package:image_picker/image_picker.dart';
+import 'package:pdfx/pdfx.dart' as pdfx;
+import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
+import 'app_theme.dart';
+import 'document_scan_editor.dart';
+import 'main.dart';
+import 'premium_paywall.dart';
+
+/// Immutable scan editing metadata preserved per PDF page during the editing
+/// session so users can re-open crop/corner/filter editing losslessly even
+/// after confirming the document into [EditorScreen].
+class PageScanMetadata {
+  final Uint8List originalBytes;
+  final List<Offset> corners;
+  final String filter;
+  final int rotation;
+
+  const PageScanMetadata({
+    required this.originalBytes,
+    required this.corners,
+    required this.filter,
+    required this.rotation,
+  });
+
+  PageScanMetadata copyWith({
+    Uint8List? originalBytes,
+    List<Offset>? corners,
+    String? filter,
+    int? rotation,
+  }) {
+    return PageScanMetadata(
+      originalBytes: originalBytes ?? this.originalBytes,
+      corners: corners ?? this.corners,
+      filter: filter ?? this.filter,
+      rotation: rotation ?? this.rotation,
+    );
+  }
+}
+
+/// Return value of [PageEditorScreen] carrying both the compiled PDF bytes and
+/// the aligned per-page [PageScanMetadata] list for retroactive re-editing.
+class PageEditorResult {
+  final Uint8List pdfBytes;
+  final List<PageScanMetadata?> pageScanMetadata;
+
+  const PageEditorResult({
+    required this.pdfBytes,
+    required this.pageScanMetadata,
+  });
+}
 
 class PageItem {
-  final int originalIndex; // -1 if newly added
+  final int originalIndex; // -1 if newly added or re-rendered from scan editor
   int rotationDegrees; // 0, 90, 180, 270 relative to original
   final bool isBlank;
   Uint8List? imageBytes;
@@ -41,12 +86,14 @@ class PageEditorScreen extends StatefulWidget {
   final Uint8List pdfBytes;
   final bool isPro;
   final List<Uint8List>? initialSharedImages;
+  final List<PageScanMetadata?>? initialPageScanMetadata;
 
   const PageEditorScreen({
     super.key,
     required this.pdfBytes,
     required this.isPro,
     this.initialSharedImages,
+    this.initialPageScanMetadata,
   });
 
   @override
@@ -59,6 +106,25 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
   late sf.PdfDocument _originalDoc;
   List<Uint8List?> _pageThumbnails = [];
 
+  static Uint8List _capSourceImageIsolate(Uint8List bytes) {
+    try {
+      img.Image? decoded = img.decodeImage(bytes);
+      if (decoded == null) return bytes;
+      decoded = img.bakeOrientation(decoded);
+      const int maxDim = 2400;
+      if (decoded.width <= maxDim && decoded.height <= maxDim) {
+        // Still re-encode only if EXIF orientation needed baking
+        return Uint8List.fromList(img.encodeJpg(decoded, quality: 90));
+      }
+      final img.Image resized = decoded.width >= decoded.height
+          ? img.copyResize(decoded, width: maxDim)
+          : img.copyResize(decoded, height: maxDim);
+      return Uint8List.fromList(img.encodeJpg(resized, quality: 88));
+    } catch (_) {
+      return bytes;
+    }
+  }
+
   File _getFileFromPath(String path) {
     if (path.startsWith('file://')) {
       return File.fromUri(Uri.parse(path));
@@ -70,7 +136,8 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
     if (path.startsWith('content://')) {
       try {
         const channel = MethodChannel('com.freesignpdf.app/intent');
-        final String? resolvedPath = await channel.invokeMethod('resolveContentUri', {'uri': path});
+        final String? resolvedPath =
+            await channel.invokeMethod('resolveContentUri', {'uri': path});
         if (resolvedPath != null) {
           return resolvedPath;
         }
@@ -95,15 +162,19 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
 
   Future<void> _loadPdfData() async {
     try {
-      if (widget.initialSharedImages != null && widget.initialSharedImages!.isNotEmpty) {
-        _originalDoc = sf.PdfDocument(); // Initialize to empty document to avoid LateInitializationError during dispose
+      if (widget.initialSharedImages != null &&
+          widget.initialSharedImages!.isNotEmpty) {
+        // Initialize to empty document to avoid LateInitializationError during dispose
+        _originalDoc = sf.PdfDocument();
         final List<PageItem> items = [];
         for (int i = 0; i < widget.initialSharedImages!.length; i++) {
-          final bytes = widget.initialSharedImages![i];
-          
+          final rawBytes = widget.initialSharedImages![i];
+          // Normalize EXIF orientation and cap huge camera images at 2400px for low RAM usage
+          final bytes = await compute(_capSourceImageIsolate, rawBytes);
+
           // 1. Detect corners automatically
           final corners = await DocumentScanEditorScreen.detectCorners(bytes);
-          
+
           // 2. Process image with default enhancement filter
           final processedBytes = await DocumentScanEditorScreen.processImage(
             bytes: bytes,
@@ -111,7 +182,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
             filter: 'enhanced',
             corners: corners,
           );
-          
+
           final sf.PdfBitmap bitmap = sf.PdfBitmap(processedBytes);
           final double imgW = bitmap.width.toDouble();
           final double imgH = bitmap.height.toDouble();
@@ -129,28 +200,41 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
             scanRotation: 0,
           ));
         }
-        setState(() {
-          _pages = items;
-          _isLoading = false;
-        });
+        if (mounted) {
+          setState(() {
+            _pages = items;
+            _isLoading = false;
+          });
+        }
         return;
       }
 
       _originalDoc = sf.PdfDocument(inputBytes: widget.pdfBytes);
       final List<PageItem> items = [];
+      final initialMeta = widget.initialPageScanMetadata;
       for (int i = 0; i < _originalDoc.pages.count; i++) {
         final page = _originalDoc.pages[i];
+        final PageScanMetadata? meta =
+            (initialMeta != null && i < initialMeta.length)
+                ? initialMeta[i]
+                : null;
         items.add(PageItem(
           originalIndex: i,
           size: Size(page.size.width, page.size.height),
           rotationDegrees: 0,
+          scanOriginalBytes: meta?.originalBytes,
+          scanCorners: meta != null ? List<Offset>.from(meta.corners) : null,
+          scanFilter: meta?.filter,
+          scanRotation: meta?.rotation,
         ));
       }
-      setState(() {
-        _pages = items;
-        _pageThumbnails = List.filled(_originalDoc.pages.count, null);
-        _isLoading = false;
-      });
+      if (mounted) {
+        setState(() {
+          _pages = items;
+          _pageThumbnails = List.filled(_originalDoc.pages.count, null);
+          _isLoading = false;
+        });
+      }
       _renderThumbnails();
     } catch (e) {
       debugPrint('Error loading PDF in page editor: $e');
@@ -186,6 +270,35 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
     }
   }
 
+  /// Renders a single PDF page from [widget.pdfBytes] at high resolution so
+  /// any existing PDF page can be cropped, deskewed, filtered, and rotated
+  /// inside [DocumentScanEditorScreen].
+  Future<Uint8List?> _renderHighResPdfPage(int originalIndex) async {
+    pdfx.PdfDocument? pdfxDoc;
+    try {
+      pdfxDoc = await pdfx.PdfDocument.openData(widget.pdfBytes);
+      final page = await pdfxDoc.getPage(originalIndex + 1);
+      final double maxSide = math.max(page.width, page.height);
+      final double scale =
+          maxSide > 0 ? math.min(2.5, 1800.0 / maxSide) : 2.0;
+      final pageImage = await page.render(
+        width: (page.width * scale).roundToDouble(),
+        height: (page.height * scale).roundToDouble(),
+        format: pdfx.PdfPageImageFormat.png,
+        backgroundColor: '#FFFFFF',
+      );
+      await page.close();
+      return pageImage?.bytes;
+    } catch (e) {
+      debugPrint('Error rendering high-res page $originalIndex: $e');
+      return null;
+    } finally {
+      try {
+        await pdfxDoc?.close();
+      } catch (_) {}
+    }
+  }
+
   @override
   void dispose() {
     try {
@@ -197,14 +310,16 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
   // Rotate a page by 90 degrees clockwise
   void _rotatePageClockwise(int index) {
     setState(() {
-      _pages[index].rotationDegrees = (_pages[index].rotationDegrees + 90) % 360;
+      _pages[index].rotationDegrees =
+          (_pages[index].rotationDegrees + 90) % 360;
     });
   }
 
   // Rotate a page by 90 degrees counter-clockwise
   void _rotatePageCounterClockwise(int index) {
     setState(() {
-      _pages[index].rotationDegrees = (_pages[index].rotationDegrees - 90 + 360) % 360;
+      _pages[index].rotationDegrees =
+          (_pages[index].rotationDegrees - 90 + 360) % 360;
     });
   }
 
@@ -214,7 +329,6 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
       _pages.removeAt(index);
     });
   }
-
 
   // Add a blank A4 page at a specific index
   void _addBlankPage(int index) {
@@ -239,7 +353,8 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
 
     try {
       // Use PDF scanning mode for reliable results on Android
-      final PdfScanResult? result = await FlutterDocScanner().getScannedDocumentAsPdf(
+      final PdfScanResult? result =
+          await FlutterDocScanner().getScannedDocumentAsPdf(
         page: 20,
       );
       if (result == null) return;
@@ -281,7 +396,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
           await pdfxPage.close();
 
           if (pageImage?.bytes != null) {
-            final Uint8List imgBytes = pageImage!.bytes!;
+            final Uint8List imgBytes = pageImage!.bytes;
             final Size pageSize = (pgW > pgH)
                 ? const Size(842, 595)
                 : const Size(595, 842);
@@ -292,15 +407,16 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
               size: pageSize,
               scanOriginalBytes: imgBytes,
               scanCorners: const [
-                Offset(0.05, 0.05),
-                Offset(0.95, 0.05),
-                Offset(0.05, 0.95),
-                Offset(0.95, 0.95),
+                Offset(0.0, 0.0),
+                Offset(1.0, 0.0),
+                Offset(0.0, 1.0),
+                Offset(1.0, 1.0),
               ],
               scanFilter: 'original',
               scanRotation: 0,
             ));
-            debugPrint('Added page $i from scanned PDF (${imgBytes.length} bytes)');
+            debugPrint(
+                'Added page $i from scanned PDF (${imgBytes.length} bytes)');
           }
         } catch (pageErr) {
           debugPrint('Error rendering page $i: $pageErr');
@@ -330,11 +446,12 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
     final picker = ImagePicker();
     final XFile? image = await picker.pickImage(
       source: source,
-      maxWidth: 1200,
-      maxHeight: 1600,
+      maxWidth: 1800,
+      maxHeight: 2400,
     );
     if (image != null) {
-      final bytes = await image.readAsBytes();
+      final rawBytes = await image.readAsBytes();
+      final bytes = await compute(_capSourceImageIsolate, rawBytes);
       if (!mounted) return;
 
       // Navigate to the DocumentScanEditorScreen to crop/enhance
@@ -372,21 +489,63 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
     }
   }
 
+  /// Opens [DocumentScanEditorScreen] for ANY non-blank page:
+  /// - If [item.scanOriginalBytes] exists: lossless retroactive edit on original photo.
+  /// - Otherwise (existing PDF page or annotated page): renders the PDF page at
+  ///   high resolution via `pdfx` so full corner/crop/filter/rotation editing works.
   Future<void> _openRetroactiveScanEditor(int index, PageItem item) async {
+    if (item.isBlank) return;
+
+    Uint8List? sourceBytes = item.scanOriginalBytes;
+    List<Offset>? initialCorners = item.scanCorners;
+    String? initialFilter = item.scanFilter;
+    int initialRotation = ((item.scanRotation ?? 0) + item.rotationDegrees) % 360;
+
+    if (sourceBytes == null) {
+      if (item.imageBytes != null) {
+        sourceBytes = item.imageBytes;
+        initialCorners ??= const [
+          Offset(0.0, 0.0),
+          Offset(1.0, 0.0),
+          Offset(0.0, 1.0),
+          Offset(1.0, 1.0),
+        ];
+        initialFilter ??= 'original';
+        initialRotation = item.rotationDegrees % 360;
+      } else if (item.originalIndex != -1) {
+        setState(() => _isLoading = true);
+        sourceBytes = await _renderHighResPdfPage(item.originalIndex);
+        if (mounted) setState(() => _isLoading = false);
+        if (sourceBytes == null || !mounted) return;
+        // pdfx already applies the PDF page's native /Rotate metadata when rendering,
+        // so pass only any extra unsaved PageEditor rotationDegrees.
+        initialCorners = const [
+          Offset(0.0, 0.0),
+          Offset(1.0, 0.0),
+          Offset(0.0, 1.0),
+          Offset(1.0, 1.0),
+        ];
+        initialFilter = 'original';
+        initialRotation = item.rotationDegrees % 360;
+      } else {
+        return;
+      }
+    }
+
+    if (!mounted) return;
     final ScanEditorResult? result = await Navigator.push<ScanEditorResult>(
       context,
       MaterialPageRoute(
         builder: (context) => DocumentScanEditorScreen(
-          imageBytes: item.scanOriginalBytes!,
-          initialCorners: item.scanCorners,
-          initialFilter: item.scanFilter,
-          initialRotation: item.scanRotation,
+          imageBytes: sourceBytes!,
+          initialCorners: initialCorners,
+          initialFilter: initialFilter,
+          initialRotation: initialRotation,
         ),
       ),
     );
 
-    if (result != null) {
-      if (!mounted) return;
+    if (result != null && mounted) {
       final sf.PdfBitmap bitmap = sf.PdfBitmap(result.processedBytes);
       final double imgW = bitmap.width.toDouble();
       final double imgH = bitmap.height.toDouble();
@@ -395,10 +554,12 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
           : const Size(595, 842);
 
       setState(() {
+        // Set originalIndex: -1 and rotationDegrees: 0 because the new rasterized
+        // processedBytes already include all rotation & crop — prevents double-rotation!
         _pages[index] = PageItem(
-          originalIndex: item.originalIndex,
-          rotationDegrees: item.rotationDegrees,
-          isBlank: item.isBlank,
+          originalIndex: -1,
+          rotationDegrees: 0,
+          isBlank: false,
           imageBytes: result.processedBytes,
           size: pageSize,
           scanOriginalBytes: result.originalBytes,
@@ -423,6 +584,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
 
     try {
       final sf.PdfDocument targetDoc = sf.PdfDocument();
+      final List<PageScanMetadata?> outMetadata = [];
 
       for (final item in _pages) {
         final section = targetDoc.sections!.add();
@@ -461,29 +623,63 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
           final sf.PdfBitmap bitmap = sf.PdfBitmap(item.imageBytes!);
           page.graphics.drawImage(
             bitmap,
-            Rect.fromLTWH(0, 0, page.getClientSize().width, page.getClientSize().height),
+            Rect.fromLTWH(
+                0, 0, page.getClientSize().width, page.getClientSize().height),
           );
         } else {
           final sourcePage = _originalDoc.pages[item.originalIndex];
           final template = sourcePage.createTemplate();
           page.graphics.drawPdfTemplate(template, Offset.zero, sourcePage.size);
         }
+
+        // Preserve scan metadata for retroactive re-editing in EditorScreen
+        if (!item.isBlank && item.scanOriginalBytes != null) {
+          final int combinedRotation =
+              ((item.scanRotation ?? 0) + item.rotationDegrees) % 360;
+          outMetadata.add(PageScanMetadata(
+            originalBytes: item.scanOriginalBytes!,
+            corners: List<Offset>.from(
+              item.scanCorners ??
+                  const [
+                    Offset(0.0, 0.0),
+                    Offset(1.0, 0.0),
+                    Offset(0.0, 1.0),
+                    Offset(1.0, 1.0),
+                  ],
+            ),
+            filter: item.scanFilter ?? 'original',
+            rotation: combinedRotation,
+          ));
+        } else {
+          outMetadata.add(null);
+        }
       }
 
       final List<int> savedBytes = targetDoc.saveSync();
       targetDoc.dispose();
 
-      Navigator.pop(context, Uint8List.fromList(savedBytes));
+      if (mounted) {
+        Navigator.pop(
+          context,
+          PageEditorResult(
+            pdfBytes: Uint8List.fromList(savedBytes),
+            pageScanMetadata: outMetadata,
+          ),
+        );
+      }
     } catch (e) {
       debugPrint('Error saving page edits: $e');
-      setState(() => _isLoading = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error saving changes: $e')),
-      );
+      if (mounted) {
+        setState(() => _isLoading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error saving changes: $e')),
+        );
+      }
     }
   }
 
-  sf.PdfPageRotateAngle _addRotation(sf.PdfPageRotateAngle current, int degrees) {
+  sf.PdfPageRotateAngle _addRotation(
+      sf.PdfPageRotateAngle current, int degrees) {
     int currentDegrees = 0;
     switch (current) {
       case sf.PdfPageRotateAngle.rotateAngle0:
@@ -519,7 +715,8 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (context) => Directionality(
-        textDirection: appLanguage.value == 'he' ? TextDirection.rtl : TextDirection.ltr,
+        textDirection:
+            appLanguage.value == 'he' ? TextDirection.rtl : TextDirection.ltr,
         child: SafeArea(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -558,9 +755,10 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
   Widget _buildPageCard(int index, PageItem item) {
     final bool isLandscape = (item.size.width > item.size.height);
     final int displayRotation = item.rotationDegrees;
-    final bool isEffectivelyLandscape = (displayRotation == 90 || displayRotation == 270)
-        ? !isLandscape
-        : isLandscape;
+    final bool isEffectivelyLandscape =
+        (displayRotation == 90 || displayRotation == 270)
+            ? !isLandscape
+            : isLandscape;
 
     Widget previewWidget;
     if (item.isBlank) {
@@ -609,22 +807,22 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
         side: BorderSide(color: c.border, width: 1),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(8.0),
+        padding: const EdgeInsets.symmetric(horizontal: 6.0, vertical: 8.0),
         child: Row(
           children: [
             // 1. Drag Handle
             ReorderableDragStartListener(
               index: index,
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 16),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 16),
                 child: Icon(Icons.drag_indicator, color: c.textSecondary),
               ),
             ),
-            const SizedBox(width: 6),
             // 2. Thumbnail
             SizedBox(
-              width: 66,
-              height: 86,
+              width: 58,
+              height: 78,
               child: Center(
                 child: AspectRatio(
                   aspectRatio: isEffectivelyLandscape ? 1.414 : 0.707,
@@ -640,69 +838,98 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                 ),
               ),
             ),
-            const SizedBox(width: 14),
-            // 3. Info (Page Number)
+            const SizedBox(width: 10),
+            // 3. Info + Action buttons stacked cleanly to prevent narrow-screen overflow
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    '${getStr('page_indicator_simple')} ${index + 1}',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 15,
-                      color: c.textPrimary,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${getStr('page_indicator_simple')} ${index + 1}',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 15,
+                            color: c.textPrimary,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (item.isBlank)
+                        Text(
+                          getStr('insert_blank'),
+                          style:
+                              TextStyle(color: c.textSecondary, fontSize: 11.5),
+                        )
+                      else if (item.scanOriginalBytes != null ||
+                          item.imageBytes != null)
+                        Text(
+                          getStr('scan_page'),
+                          style:
+                              TextStyle(color: c.textSecondary, fontSize: 11.5),
+                        )
+                      else if (isLandscape)
+                        Text(
+                          appLanguage.value == 'he'
+                              ? 'לרוחב'
+                              : 'Landscape',
+                          style:
+                              TextStyle(color: c.textSecondary, fontSize: 11.5),
+                        ),
+                    ],
                   ),
-                  if (item.isBlank)
-                    Text(
-                      getStr('insert_blank'),
-                      style: TextStyle(color: c.textSecondary, fontSize: 12),
-                    )
-                  else if (item.imageBytes != null)
-                    Text(
-                      getStr('scan_page'),
-                      style: TextStyle(color: c.textSecondary, fontSize: 12),
-                    )
-                  else if (isLandscape)
-                    Text(
-                      appLanguage.value == 'he' ? 'לרוחב (Landscape)' : 'Landscape',
-                      style: TextStyle(color: c.textSecondary, fontSize: 12),
-                    ),
+                  const SizedBox(height: 2),
+                  // 4. Full action buttons (always includes crop/corners/filters on non-blank pages)
+                  Wrap(
+                    spacing: 2,
+                    children: [
+                      if (!item.isBlank)
+                        IconButton(
+                          icon: Icon(Icons.crop_rounded,
+                              size: 20, color: c.brandPrimary),
+                          constraints: const BoxConstraints(
+                              minWidth: 44, minHeight: 44),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () =>
+                              _openRetroactiveScanEditor(index, item),
+                          tooltip: getStr('edit_scan_page'),
+                        ),
+                      IconButton(
+                        icon: Icon(Icons.rotate_left_rounded,
+                            size: 20, color: c.textPrimary),
+                        constraints:
+                            const BoxConstraints(minWidth: 44, minHeight: 44),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => _rotatePageCounterClockwise(index),
+                        tooltip: getStr('rotate_counter'),
+                      ),
+                      IconButton(
+                        icon: Icon(Icons.rotate_right_rounded,
+                            size: 20, color: c.textPrimary),
+                        constraints:
+                            const BoxConstraints(minWidth: 44, minHeight: 44),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => _rotatePageClockwise(index),
+                        tooltip: getStr('rotate_clockwise'),
+                      ),
+                      IconButton(
+                        icon: Icon(Icons.delete_outline_rounded,
+                            size: 20, color: c.danger),
+                        constraints:
+                            const BoxConstraints(minWidth: 44, minHeight: 44),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => _deletePage(index),
+                        tooltip: getStr('delete_page'),
+                      ),
+                    ],
+                  ),
                 ],
               ),
-            ),
-            // 4. Action buttons (44x44px touch targets)
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (item.scanOriginalBytes != null)
-                  IconButton(
-                    icon: Icon(Icons.crop_rounded, size: 20, color: c.brandPrimary),
-                    constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-                    onPressed: () => _openRetroactiveScanEditor(index, item),
-                    tooltip: appLanguage.value == 'he' ? 'עריכת סריקה' : 'Edit scan',
-                  ),
-                IconButton(
-                  icon: Icon(Icons.rotate_left_rounded, size: 20, color: c.textPrimary),
-                  constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-                  onPressed: () => _rotatePageCounterClockwise(index),
-                  tooltip: getStr('rotate_counter'),
-                ),
-                IconButton(
-                  icon: Icon(Icons.rotate_right_rounded, size: 20, color: c.textPrimary),
-                  constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-                  onPressed: () => _rotatePageClockwise(index),
-                  tooltip: getStr('rotate_clockwise'),
-                ),
-                IconButton(
-                  icon: Icon(Icons.delete_outline_rounded, size: 20, color: c.danger),
-                  constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-                  onPressed: () => _deletePage(index),
-                  tooltip: getStr('delete_page'),
-                ),
-              ],
             ),
           ],
         ),

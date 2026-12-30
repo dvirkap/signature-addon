@@ -16,6 +16,7 @@ import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
 import 'translations.dart';
 import 'page_editor.dart';
+import 'signature_cleaner.dart';
 import 'signature_draw_screen.dart';
 import 'iap_service.dart';
 import 'premium_paywall.dart';
@@ -30,10 +31,11 @@ import 'office_conversion_service.dart';
 import 'deep_link_service.dart';
 import 'default_signature_helper.dart';
 import 'incoming_document_context.dart';
+import 'pdf_editor_helpers.dart';
 import 'app_theme.dart';
 import 'ui_components.dart';
 
-const String kAppVersion = '1.9.1';
+const String kAppVersion = '1.9.3';
 
 final ValueNotifier<String> appLanguage = ValueNotifier('he');
 final ValueNotifier<ThemeMode> appThemeMode = ValueNotifier(ThemeMode.light);
@@ -320,104 +322,44 @@ Future<Uint8List> processSignatureImage(Uint8List originalBytes) async {
     final int height = image.height;
 
     final ByteData? bd = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+    image.dispose();
     if (bd == null) return originalBytes;
 
     final Uint8List pixels = bd.buffer.asUint8List();
 
-    // Find dynamic threshold based on maximum brightness (to handle shadows)
-    double maxBrightness = 0;
-    for (int i = 0; i < pixels.length; i += 4) {
-      final double b = (pixels[i] + pixels[i + 1] + pixels[i + 2]) / 3.0;
-      if (b > maxBrightness) maxBrightness = b;
-    }
+    final CleanedRgbaResult result = await compute(cleanSignatureRgbaIsolate, {
+      'fullRgba': pixels,
+      'fullWidth': width,
+      'fullHeight': height,
+      'cropLeft': 0,
+      'cropTop': 0,
+      'cropRight': width - 1,
+      'cropBottom': height - 1,
+      'fineTune': 0.0,
+      'inkColorIndex': SignatureInkColor.original.index,
+      'autoTrim': true,
+      'bgGridMaxDim': 200,
+    });
 
-    // White paper is usually close to max brightness. Threshold is 45 levels below max.
-    final double threshold = maxBrightness - 45.0;
-    final double finalThreshold = threshold.clamp(150.0, 215.0);
-
-    int minX = width;
-    int maxX = 0;
-    int minY = height;
-    int maxY = 0;
-    bool hasInk = false;
-
-    // Step 1: Filter pixels (transparency & ink contrast boost)
-    for (int y = 0; y < height; y++) {
-      for (int x = 0; x < width; x++) {
-        final int offset = (y * width + x) * 4;
-        final int r = pixels[offset];
-        final int g = pixels[offset + 1];
-        final int b = pixels[offset + 2];
-        final int a = pixels[offset + 3];
-
-        if (a < 10) {
-          pixels[offset + 3] = 0; // Keep transparent
-          continue;
-        }
-
-        final double brightness = (r + g + b) / 3.0;
-
-        if (brightness > finalThreshold) {
-          pixels[offset + 3] = 0; // Make paper transparent
-        } else {
-          hasInk = true;
-          if (x < minX) minX = x;
-          if (x > maxX) maxX = x;
-          if (y < minY) minY = y;
-          if (y > maxY) maxY = y;
-
-          // Increase contrast (sharpen ink lines)
-          // Maintain color tone (e.g. blue or black ink) but make it crisper
-          final double factor = (brightness / finalThreshold) * 0.4;
-          pixels[offset] = (r * factor).toInt().clamp(0, 255);
-          pixels[offset + 1] = (g * factor).toInt().clamp(0, 255);
-          pixels[offset + 2] = (b * factor).toInt().clamp(0, 255);
-          pixels[offset + 3] = 255; // Keep ink fully opaque
-        }
-      }
-    }
-
-    if (!hasInk) return originalBytes;
-
-    // Add a tiny padding margin around signature
-    const int padding = 6;
-    minX = max(0, minX - padding);
-    maxX = min(width - 1, maxX + padding);
-    minY = max(0, minY - padding);
-    maxY = min(height - 1, maxY + padding);
-
-    final int croppedWidth = maxX - minX + 1;
-    final int croppedHeight = maxY - minY + 1;
-
-    if (croppedWidth <= 0 || croppedHeight <= 0) return originalBytes;
-
-    // Copy cropped image content
-    final Uint8List croppedPixels = Uint8List(croppedWidth * croppedHeight * 4);
-    for (int y = 0; y < croppedHeight; y++) {
-      for (int x = 0; x < croppedWidth; x++) {
-        final int srcOffset = ((minY + y) * width + (minX + x)) * 4;
-        final int destOffset = (y * croppedWidth + x) * 4;
-
-        croppedPixels[destOffset] = pixels[srcOffset];
-        croppedPixels[destOffset + 1] = pixels[srcOffset + 1];
-        croppedPixels[destOffset + 2] = pixels[srcOffset + 2];
-        croppedPixels[destOffset + 3] = pixels[srcOffset + 3];
-      }
-    }
+    if (result.width <= 0 || result.height <= 0) return originalBytes;
 
     final completer = Completer<ui.Image>();
     ui.decodeImageFromPixels(
-      croppedPixels,
-      croppedWidth,
-      croppedHeight,
+      result.pixels,
+      result.width,
+      result.height,
       ui.PixelFormat.rgba8888,
       completer.complete,
     );
     final croppedImage = await completer.future;
 
-    final ByteData? pngData = await croppedImage.toByteData(format: ui.ImageByteFormat.png);
-    if (pngData == null) return originalBytes;
-    return pngData.buffer.asUint8List();
+    try {
+      final ByteData? pngData = await croppedImage.toByteData(format: ui.ImageByteFormat.png);
+      if (pngData == null) return originalBytes;
+      return pngData.buffer.asUint8List();
+    } finally {
+      croppedImage.dispose();
+    }
   } catch (e) {
     debugPrint('Error processing signature: $e');
     return originalBytes;
@@ -429,8 +371,8 @@ class SignatureStorage {
   static Future<Directory> get _signaturesDir async {
     final docDir = await getApplicationDocumentsDirectory();
     final dir = Directory('${docDir.path}/signatures');
-    if (!await dir.exists()) {
-      await dir.create(recursive: true);
+    if (!dir.existsSync()) {
+      dir.createSync(recursive: true);
     }
     return dir;
   }
@@ -492,13 +434,14 @@ class SignatureStorage {
 
 String getSignatureLabel(File file, String locale) {
   final name = file.path.split('/').last.split('\\').last;
-  final parts = name.split('_');
+  final withoutExt = name.replaceFirst(RegExp(r'\.(png|jpe?g)$', caseSensitive: false), '');
+  final parts = withoutExt.split('_');
   if (parts.length >= 3) {
     try {
-      final labelPart = parts[2].split('.').first;
+      final labelPart = parts.sublist(2).join('_');
       final decoded = Uri.decodeComponent(labelPart);
       if (decoded.isNotEmpty) return decoded;
-    } catch (e) {
+    } catch (_) {
       // ignore
     }
   }
@@ -537,38 +480,219 @@ String getPdfDisplayName(File file) {
   return name;
 }
 
-Future<String?> _promptSignatureLabel(BuildContext context, String locale) async {
-  final controller = TextEditingController();
-  final String title = getStr('stamp_label_prompt_title');
-  final String hint = getStr('stamp_label_prompt_hint');
-  final String cancel = getStr('cancel');
-  final String save = getStr('save');
+@visibleForTesting
+class DocumentRenameDialog extends StatefulWidget {
+  final String locale;
+  final String initialName;
+  final String title;
+  final String hint;
+  final String emptyError;
+  final String cancelLabel;
+  final String saveLabel;
 
+  const DocumentRenameDialog({
+    super.key,
+    required this.locale,
+    required this.initialName,
+    required this.title,
+    required this.hint,
+    required this.emptyError,
+    required this.cancelLabel,
+    required this.saveLabel,
+  });
+
+  @override
+  State<DocumentRenameDialog> createState() => _DocumentRenameDialogState();
+}
+
+class _DocumentRenameDialogState extends State<DocumentRenameDialog> {
+  late final TextEditingController _controller;
+  String? _errorText;
+
+  @override
+  void initState() {
+    super.initState();
+    final initialBase = sanitizeDocumentBaseName(widget.initialName);
+    _controller = TextEditingController(text: initialBase);
+    _controller.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: initialBase.length,
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final cleaned = sanitizeDocumentBaseName(_controller.text);
+    if (cleaned.isEmpty) {
+      setState(() => _errorText = widget.emptyError);
+      return;
+    }
+    Navigator.pop(context, cleaned);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isCompactHeight = MediaQuery.of(context).size.height < 480;
+    return Directionality(
+      textDirection: isRtl(widget.locale) ? TextDirection.rtl : TextDirection.ltr,
+      child: AlertDialog(
+        scrollable: true,
+        insetPadding: isCompactHeight
+            ? const EdgeInsets.symmetric(horizontal: 24, vertical: 12)
+            : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
+        titlePadding: isCompactHeight
+            ? const EdgeInsets.fromLTRB(20, 16, 20, 8)
+            : null,
+        contentPadding: isCompactHeight
+            ? const EdgeInsets.fromLTRB(20, 8, 20, 12)
+            : null,
+        title: Text(widget.title),
+        content: TextField(
+          controller: _controller,
+          autofocus: true,
+          textInputAction: TextInputAction.done,
+          onChanged: (_) {
+            if (_errorText != null) setState(() => _errorText = null);
+          },
+          onSubmitted: (_) => _submit(),
+          decoration: InputDecoration(
+            hintText: widget.hint,
+            suffixText: '.pdf',
+            errorText: _errorText,
+            border: const OutlineInputBorder(),
+            isDense: isCompactHeight,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(widget.cancelLabel),
+          ),
+          FilledButton(
+            onPressed: _submit,
+            child: Text(widget.saveLabel),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Future<String?> showRenameDocumentDialog(
+  BuildContext context, {
+  required String currentName,
+}) {
   return showDialog<String>(
     context: context,
-    barrierDismissible: false,
-    builder: (context) => Directionality(
-      textDirection: locale == 'he' ? TextDirection.rtl : TextDirection.ltr,
+    builder: (_) => DocumentRenameDialog(
+      locale: appLanguage.value,
+      initialName: currentName,
+      title: getStr('rename_document_title'),
+      hint: getStr('rename_document_hint'),
+      emptyError: getStr('rename_document_empty_error'),
+      cancelLabel: getStr('cancel'),
+      saveLabel: getStr('save'),
+    ),
+  );
+}
+
+@visibleForTesting
+class SignatureLabelDialog extends StatefulWidget {
+  final String locale;
+  final String title;
+  final String hint;
+  final String cancelLabel;
+  final String saveLabel;
+
+  const SignatureLabelDialog({
+    super.key,
+    required this.locale,
+    required this.title,
+    required this.hint,
+    required this.cancelLabel,
+    required this.saveLabel,
+  });
+
+  @override
+  State<SignatureLabelDialog> createState() => _SignatureLabelDialogState();
+}
+
+class _SignatureLabelDialogState extends State<SignatureLabelDialog> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    Navigator.pop(context, _controller.text.trim());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isCompactHeight = MediaQuery.of(context).size.height < 480;
+    return Directionality(
+      textDirection: isRtl(widget.locale) ? TextDirection.rtl : TextDirection.ltr,
       child: AlertDialog(
-        title: Text(title),
+        scrollable: true,
+        insetPadding: isCompactHeight
+            ? const EdgeInsets.symmetric(horizontal: 24, vertical: 12)
+            : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
+        titlePadding: isCompactHeight
+            ? const EdgeInsets.fromLTRB(20, 16, 20, 8)
+            : null,
+        contentPadding: isCompactHeight
+            ? const EdgeInsets.fromLTRB(20, 8, 20, 12)
+            : null,
+        actionsPadding: isCompactHeight
+            ? const EdgeInsets.fromLTRB(16, 0, 16, 10)
+            : null,
+        title: Text(widget.title),
         content: TextField(
-          controller: controller,
-          decoration: InputDecoration(
-            hintText: hint,
-          ),
+          controller: _controller,
           autofocus: true,
+          maxLines: 1,
+          maxLength: 40,
+          textAlignVertical: TextAlignVertical.center,
+          textInputAction: TextInputAction.done,
+          onSubmitted: (_) => _submit(),
+          decoration: InputDecoration(
+            hintText: widget.hint,
+            counterText: '',
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, ''),
-            child: Text(cancel),
+            child: Text(widget.cancelLabel),
           ),
           TextButton(
-            onPressed: () => Navigator.pop(context, controller.text.trim()),
-            child: Text(save),
+            onPressed: _submit,
+            child: Text(widget.saveLabel),
           ),
         ],
       ),
+    );
+  }
+}
+
+Future<String?> _promptSignatureLabel(BuildContext context, String locale) async {
+  return showDialog<String>(
+    context: context,
+    barrierDismissible: false,
+    builder: (context) => SignatureLabelDialog(
+      locale: locale,
+      title: getStr('stamp_label_prompt_title'),
+      hint: getStr('stamp_label_prompt_hint'),
+      cancelLabel: getStr('cancel'),
+      saveLabel: getStr('save'),
     ),
   );
 }
@@ -652,6 +776,7 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingObserver {
   static const MethodChannel _intentChannel = MethodChannel('com.freesignpdf.app/intent');
+  final GlobalKey _tabsContentKey = GlobalKey();
   bool _isLoading = false;
   bool _isLoadingRecent = true;
   int _currentTab = 0;
@@ -802,7 +927,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
             intentData,
             isOriginalPdf: false,
           );
-          final result = await Navigator.push<Uint8List>(
+          final result = await Navigator.push<PageEditorResult>(
             context,
             MaterialPageRoute(
               builder: (context) => PageEditorScreen(
@@ -815,7 +940,13 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
           if (result != null) {
             final timestamp = DateTime.now().millisecondsSinceEpoch;
             final String docName = 'scan_$timestamp.pdf';
-            _openEditor(result, docName, incomingContext: incomingCtx);
+            _openEditor(
+              result.pdfBytes,
+              docName,
+              incomingContext: incomingCtx,
+              initialPageScanMetadata: result.pageScanMetadata,
+              openedFromScanOrImage: true,
+            );
           }
         }
       }
@@ -968,7 +1099,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
         lowerName.endsWith('.webp');
     if (isImage) {
       if (!mounted) return;
-      final result = await Navigator.push<Uint8List>(
+      final result = await Navigator.push<PageEditorResult>(
         context,
         MaterialPageRoute(
           builder: (context) => PageEditorScreen(
@@ -982,10 +1113,12 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
         final dotIdx = name.lastIndexOf('.');
         final baseName = dotIdx != -1 ? name.substring(0, dotIdx) : name;
         _openEditor(
-          result,
+          result.pdfBytes,
           '$baseName.pdf',
           assistantRequest: assistantRequest,
           incomingContext: incomingContext,
+          initialPageScanMetadata: result.pageScanMetadata,
+          openedFromScanOrImage: true,
         );
       }
       return;
@@ -1132,7 +1265,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
         final String docName = 'scan_$timestamp.pdf';
 
         setState(() => _isLoading = false);
-        _openEditor(pdfBytes, docName);
+        _openEditor(pdfBytes, docName, openedFromScanOrImage: true);
       } else {
         setState(() => _isLoading = false);
       }
@@ -1407,7 +1540,16 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                   context,
                   MaterialPageRoute(builder: (context) => const ImagesToPdfScreen()),
                 ).then((result) {
-                  if (result is Uint8List) _openEditor(result, 'images.pdf');
+                  if (result is PageEditorResult) {
+                    _openEditor(
+                      result.pdfBytes,
+                      'images.pdf',
+                      initialPageScanMetadata: result.pageScanMetadata,
+                      openedFromScanOrImage: true,
+                    );
+                  } else if (result is Uint8List) {
+                    _openEditor(result, 'images.pdf', openedFromScanOrImage: true);
+                  }
                 });
               }
             },
@@ -1503,6 +1645,8 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
     String? filePath,
     AssistantSignRequest? assistantRequest,
     IncomingDocumentContext? incomingContext,
+    List<PageScanMetadata?>? initialPageScanMetadata,
+    bool openedFromScanOrImage = false,
   }) {
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -1512,6 +1656,8 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
           filePath: filePath,
           assistantRequest: assistantRequest,
           incomingContext: incomingContext,
+          initialPageScanMetadata: initialPageScanMetadata,
+          openedFromScanOrImage: openedFromScanOrImage,
         ),
       ),
     ).then((_) => _loadRecentFiles());
@@ -1801,6 +1947,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
         };
 
         final tabsContent = IndexedStack(
+          key: _tabsContentKey,
           index: _currentTab,
           children: [
             _buildHomeTab(context),
@@ -2179,8 +2326,8 @@ class _SignatureManagerBodyState extends State<_SignatureManagerBody> {
     final picker = ImagePicker();
     final XFile? image = await picker.pickImage(
       source: ImageSource.camera,
-      maxWidth: 800,
-      maxHeight: 800,
+      maxWidth: 2048,
+      maxHeight: 2048,
     );
     if (image != null) {
       final bytes = await image.readAsBytes();
@@ -2202,8 +2349,8 @@ class _SignatureManagerBodyState extends State<_SignatureManagerBody> {
     final picker = ImagePicker();
     final XFile? image = await picker.pickImage(
       source: ImageSource.gallery,
-      maxWidth: 800,
-      maxHeight: 800,
+      maxWidth: 2048,
+      maxHeight: 2048,
     );
     if (image != null) {
       final bytes = await image.readAsBytes();
@@ -2254,9 +2401,13 @@ class _SignatureManagerBodyState extends State<_SignatureManagerBody> {
       context,
       MaterialPageRoute(builder: (context) => const SignatureDrawScreen()),
     );
-    if (processed != null && mounted) {
-      final label = await _promptSignatureLabel(context, appLanguage.value);
-      await SignatureStorage.saveSignature(processed, label: label, process: false);
+    if (processed != null) {
+      if (mounted) {
+        final label = await _promptSignatureLabel(context, appLanguage.value);
+        await SignatureStorage.saveSignature(processed, label: label, process: false);
+      } else {
+        await SignatureStorage.saveSignature(processed, process: false);
+      }
     }
   }
 
@@ -2315,7 +2466,7 @@ class _SignatureManagerBodyState extends State<_SignatureManagerBody> {
             const Center(child: CircularProgressIndicator())
           else if (_signatures.isEmpty)
             Center(
-              child: Padding(
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.all(20),
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 440),
@@ -2329,6 +2480,9 @@ class _SignatureManagerBodyState extends State<_SignatureManagerBody> {
                     secondaryActionLabel: getStr('camera'),
                     secondaryActionIcon: Icons.camera_alt_outlined,
                     onSecondaryAction: _addFromCamera,
+                    tertiaryActionLabel: getStr('gallery'),
+                    tertiaryActionIcon: Icons.photo_library_outlined,
+                    onTertiaryAction: _addFromGallery,
                   ),
                 ),
               ),
@@ -2467,6 +2621,9 @@ class EditorScreen extends StatefulWidget {
   final String? filePath;
   final AssistantSignRequest? assistantRequest;
   final IncomingDocumentContext? incomingContext;
+  final List<PageScanMetadata?>? initialPageScanMetadata;
+  final bool openedFromScanOrImage;
+  final ValueChanged<({String filePath, String displayName})>? onDocumentRenamed;
 
   const EditorScreen({
     super.key,
@@ -2475,6 +2632,9 @@ class EditorScreen extends StatefulWidget {
     this.filePath,
     this.assistantRequest,
     this.incomingContext,
+    this.initialPageScanMetadata,
+    this.openedFromScanOrImage = false,
+    this.onDocumentRenamed,
   });
 
   @override
@@ -2502,7 +2662,22 @@ class _EditorScreenState extends State<EditorScreen> {
   Uint8List? _currentPdfBytes;
   Uint8List get currentPdfBytes => _currentPdfBytes ?? widget.pdfBytes;
   final List<String> _pdfHistoryPaths = [];
-  
+  final List<List<PageScanMetadata?>> _metadataHistory = [];
+
+  // Retroactive per-page scan editing metadata (preserved across PageEditor round-trips)
+  List<PageScanMetadata?> _pageScanMetadata = [];
+
+  // Editable document filename
+  late String _documentName;
+  bool _wasExplicitlyRenamed = false;
+
+  // Long-press signature placement state (non-competing Listener on SfPdfViewer)
+  final Set<int> _pdfViewerPointerIds = {};
+  Offset? _sigLongPressStartPos;
+  Timer? _sigLongPressTimer;
+  Offset? _longPressRipplePos;
+  Timer? _longPressRippleTimer;
+
   // Track the output file path for this session so we reuse/overwrite it
   String? _currentSessionSignedPath;
 
@@ -2602,6 +2777,113 @@ class _EditorScreenState extends State<EditorScreen> {
     );
   }
 
+  Future<String> _resolveArchiveTargetPath(Directory archiveDir) async {
+    if (_currentSessionSignedPath != null) {
+      return _currentSessionSignedPath!;
+    }
+    if (_wasExplicitlyRenamed) {
+      final path = await resolveUniqueArchiveFilePath(archiveDir, _documentName);
+      _currentSessionSignedPath = path;
+      return path;
+    }
+    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    final cleanName = sanitizeDocumentBaseName(_documentName);
+    final effectiveBase = cleanName.isEmpty ? 'document' : cleanName;
+    final filename = '${effectiveBase}_signed_$timestamp.pdf';
+    _currentSessionSignedPath = '${archiveDir.path}/$filename';
+    return _currentSessionSignedPath!;
+  }
+
+  Future<void> _promptAndRenameDocument() async {
+    if (_isProcessing) return;
+    final newBaseName = await showRenameDocumentDialog(
+      context,
+      currentName: _documentName,
+    );
+    if (newBaseName == null || !mounted) return;
+    await _renameDocument(newBaseName);
+  }
+
+  Future<void> _renameDocument(String newBaseName) async {
+    final cleanedBase = sanitizeDocumentBaseName(newBaseName);
+    if (cleanedBase.isEmpty) return;
+
+    String finalDisplayName = ensurePdfExtension(cleanedBase);
+    try {
+      final docDir = await getApplicationDocumentsDirectory();
+      final archiveDir = Directory('${docDir.path}/archive');
+      final archivePrefix = archiveDir.path;
+
+      if (_currentSessionSignedPath != null) {
+        final existingFile = File(_currentSessionSignedPath!);
+        final bool isInsideArchive =
+            existingFile.path.startsWith(archivePrefix);
+        if (isInsideArchive && await existingFile.exists()) {
+          if (!await archiveDir.exists()) {
+            await archiveDir.create(recursive: true);
+          }
+          final targetPath = await resolveUniqueArchiveFilePath(
+            archiveDir,
+            cleanedBase,
+            currentPath: existingFile.path,
+          );
+          if (targetPath != existingFile.path) {
+            final renamedFile = await existingFile.rename(targetPath);
+            _currentSessionSignedPath = renamedFile.path;
+            finalDisplayName = getPdfDisplayName(renamedFile);
+            archiveRevision.value++;
+            widget.onDocumentRenamed?.call((
+              filePath: renamedFile.path,
+              displayName: finalDisplayName,
+            ));
+          }
+        } else {
+          // External file (e.g. Downloads): do not rename user's source file;
+          // detach session path so next save/export uses the new document name.
+          _currentSessionSignedPath = null;
+        }
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _documentName = finalDisplayName;
+        _wasExplicitlyRenamed = true;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            getStr('rename_document_success')
+                .replaceAll('{name}', finalDisplayName),
+          ),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    } catch (e) {
+      debugPrint('Error renaming document: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              friendlyErrorMessage(e, fallbackMessage: getStr('generic_error')),
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  void _invalidatePageScanMetadata(int pageIndex) {
+    if (pageIndex >= 0 && pageIndex < _pageScanMetadata.length) {
+      _pageScanMetadata[pageIndex] = null;
+    }
+  }
+
+  void _invalidateAllScanMetadata() {
+    for (int i = 0; i < _pageScanMetadata.length; i++) {
+      _pageScanMetadata[i] = null;
+    }
+  }
+
   Future<void> _autosaveDocumentToArchive(Uint8List bytes) async {
     try {
       final docDir = await getApplicationDocumentsDirectory();
@@ -2610,17 +2892,11 @@ class _EditorScreenState extends State<EditorScreen> {
         await archiveDir.create(recursive: true);
       }
 
-      if (_currentSessionSignedPath == null) {
-        final timestamp = DateTime.now().millisecondsSinceEpoch;
-        final cleanName = widget.pdfName.replaceAll('.pdf', '');
-        final filename = '${cleanName}_signed_$timestamp.pdf';
-        _currentSessionSignedPath = '${archiveDir.path}/$filename';
-      }
-
-      final file = File(_currentSessionSignedPath!);
+      final targetPath = await _resolveArchiveTargetPath(archiveDir);
+      final file = File(targetPath);
       await file.writeAsBytes(bytes);
       archiveRevision.value++;
-      debugPrint('Autosaved document to: $_currentSessionSignedPath');
+      debugPrint('Autosaved document to: $targetPath');
     } catch (e) {
       debugPrint('Error autosaving document to archive: $e');
     }
@@ -2633,13 +2909,8 @@ class _EditorScreenState extends State<EditorScreen> {
       await archiveDir.create(recursive: true);
     }
 
-    final cleanName = widget.pdfName.replaceAll('.pdf', '');
-    if (_currentSessionSignedPath == null) {
-      final timestamp = DateTime.now().millisecondsSinceEpoch;
-      final filename = '${cleanName}_signed_$timestamp.pdf';
-      _currentSessionSignedPath = '${archiveDir.path}/$filename';
-    }
-    final file = File(_currentSessionSignedPath!);
+    final targetPath = await _resolveArchiveTargetPath(archiveDir);
+    final file = File(targetPath);
     await file.writeAsBytes(currentPdfBytes);
     _hasUnsavedChanges = false;
     archiveRevision.value++;
@@ -2721,7 +2992,9 @@ class _EditorScreenState extends State<EditorScreen> {
     if (!mounted) return;
     final c = AppColors.of(context);
     final isRtlLang = isRtl(appLanguage.value);
-    final filename = savedFile.path.split(Platform.isWindows ? '\\' : '/').last;
+    final filename = _wasExplicitlyRenamed
+        ? ensurePdfExtension(_documentName)
+        : savedFile.path.split(Platform.isWindows ? '\\' : '/').last;
     final incoming = widget.incomingContext;
     final hasRoundTrip = Platform.isAndroid && (incoming?.hasRoundTripOption == true);
     const intentChannel = MethodChannel('com.freesignpdf.app/intent');
@@ -2761,7 +3034,7 @@ class _EditorScreenState extends State<EditorScreen> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          widget.pdfName,
+                          _documentName,
                           style: TextStyle(fontSize: 12.5, color: c.textSecondary),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -2994,6 +3267,7 @@ class _EditorScreenState extends State<EditorScreen> {
       final file = File(filePath);
       await file.writeAsBytes(bytes);
       _pdfHistoryPaths.add(filePath);
+      _metadataHistory.add(List<PageScanMetadata?>.from(_pageScanMetadata));
       setState(() {});
     } catch (e) {
       debugPrint('Error writing history to disk: $e');
@@ -3016,6 +3290,7 @@ class _EditorScreenState extends State<EditorScreen> {
       }
     }
     _pdfHistoryPaths.clear();
+    _metadataHistory.clear();
   }
 
   void _onDrawingPanStart(DragStartDetails details) {
@@ -3180,6 +3455,7 @@ class _EditorScreenState extends State<EditorScreen> {
       doc.dispose();
 
       await _autosaveDocumentToArchive(Uint8List.fromList(saved));
+      _invalidatePageScanMetadata(_currentPage - 1);
       _targetPageToRestore = _currentPage;
 
       setState(() {
@@ -3811,12 +4087,17 @@ class _EditorScreenState extends State<EditorScreen> {
   @override
   void initState() {
     super.initState();
+    _documentName = widget.pdfName;
     _currentPdfBytes = widget.pdfBytes;
     _currentSessionSignedPath = widget.filePath;
+    if (widget.initialPageScanMetadata != null) {
+      _pageScanMetadata =
+          List<PageScanMetadata?>.from(widget.initialPageScanMetadata!);
+    }
     defaultSignatureName.addListener(_onSignaturePrefsChanged);
     signaturesRevision.addListener(_onSignaturePrefsChanged);
     _refreshTapPlaceAvailability();
-    if (widget.pdfName.startsWith('scan_')) {
+    if (_documentName.startsWith('scan_')) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _autosaveDocumentToArchive(widget.pdfBytes);
       });
@@ -3825,6 +4106,9 @@ class _EditorScreenState extends State<EditorScreen> {
 
   @override
   void dispose() {
+    _sigLongPressTimer?.cancel();
+    _longPressRippleTimer?.cancel();
+    _longPressTimer?.cancel();
     defaultSignatureName.removeListener(_onSignaturePrefsChanged);
     signaturesRevision.removeListener(_onSignaturePrefsChanged);
     _pdfViewerController.dispose();
@@ -3904,114 +4188,148 @@ class _EditorScreenState extends State<EditorScreen> {
     return Size(renderBox.size.width, (renderBox.size.height - 100).clamp(1.0, double.infinity));
   }
 
-  double _getWPageZoomed() {
+  double get _effectiveZoomLevel {
+    try {
+      final z = _pdfViewerController.zoomLevel;
+      if (z > 0) return z;
+    } catch (_) {}
+    return _zoomLevel > 0 ? _zoomLevel : 1.0;
+  }
+
+  Offset get _safeScrollOffset {
+    try {
+      return _pdfViewerController.scrollOffset;
+    } catch (_) {
+      return Offset.zero;
+    }
+  }
+
+  void _cancelSigLongPress() {
+    _sigLongPressTimer?.cancel();
+    _sigLongPressTimer = null;
+    _sigLongPressStartPos = null;
+  }
+
+  void _onPdfPointerDown(PointerDownEvent event) {
+    _pdfViewerPointerIds.add(event.pointer);
+
+    // Dismiss one-time placement hint once the user starts interacting/reading
+    if (_pdfViewerPointerIds.length > 1) {
+      // Pinch-to-zoom started: immediately cancel any pending long-press
+      _cancelSigLongPress();
+      return;
+    }
+
+    if (_activeTool != EditTool.signature || _isProcessing || _isSamplingColor) {
+      _cancelSigLongPress();
+      return;
+    }
+
+    _cancelSigLongPress();
+    final Offset startPos = event.localPosition;
+    _sigLongPressStartPos = startPos;
+    _sigLongPressTimer = Timer(const Duration(milliseconds: 450), () {
+      _sigLongPressTimer = null;
+      if (!mounted ||
+          _pdfViewerPointerIds.length != 1 ||
+          _activeTool != EditTool.signature ||
+          _isProcessing ||
+          _isSamplingColor) {
+        return;
+      }
+      _triggerLongPressSignaturePlacement(startPos);
+    });
+  }
+
+  void _onPdfPointerMove(PointerMoveEvent event) {
+    if (_pdfViewerPointerIds.length != 1) {
+      _cancelSigLongPress();
+      return;
+    }
+    if (_sigLongPressTimer != null && _sigLongPressStartPos != null) {
+      // Cancel immediately if finger moves beyond touch slop (scrolling / panning)
+      if ((event.localPosition - _sigLongPressStartPos!).distance > 14.0) {
+        _cancelSigLongPress();
+      }
+    }
+  }
+
+  void _onPdfPointerUp(PointerUpEvent event) {
+    _pdfViewerPointerIds.remove(event.pointer);
+    _cancelSigLongPress();
+  }
+
+  void _onPdfPointerCancel(PointerCancelEvent event) {
+    _pdfViewerPointerIds.remove(event.pointer);
+    _cancelSigLongPress();
+  }
+
+  void _triggerLongPressSignaturePlacement(Offset localPos) {
     final viewportSize = _getViewportSize();
-    if (viewportSize == null || _pdfPageSizes.isEmpty) return 1.0;
+    if (viewportSize == null || _pdfPageSizes.isEmpty) return;
 
-    final pageIndex = _currentPage - 1;
-    if (pageIndex < 0 || pageIndex >= _pdfPageSizes.length) return 1.0;
-    final pdfSize = _pdfPageSizes[pageIndex];
+    final target = resolvePdfTouchToPage(
+      localPosition: localPos,
+      viewportSize: viewportSize,
+      pageSizes: _pdfPageSizes,
+      pageRotations: _pdfPageRotations,
+      zoomLevel: _effectiveZoomLevel,
+      scrollOffset: _safeScrollOffset,
+      pageSpacing: 12.0,
+    );
+    if (target == null) return;
 
-    final int rotation = _pdfPageRotations.length > pageIndex ? _pdfPageRotations[pageIndex] : 0;
-    final bool isRotated90or270 = rotation == 90 || rotation == 270;
+    HapticFeedback.mediumImpact();
 
-    final double W_viewport = viewportSize.width;
-    final double W_pdf = isRotated90or270 ? pdfSize.height : pdfSize.width;
+    // Brief visual confirmation ripple at the exact long-press point
+    _longPressRippleTimer?.cancel();
+    setState(() {
+      _longPressRipplePos = localPos;
+      if (target.pageNumber != _currentPage) {
+        _currentPage = target.pageNumber;
+      }
+    });
+    _longPressRippleTimer = Timer(const Duration(milliseconds: 360), () {
+      if (mounted) {
+        setState(() => _longPressRipplePos = null);
+      }
+    });
 
-    final double fitScale = W_viewport / W_pdf;
-    final double W_page_unzoomed = W_pdf * fitScale;
+    if (_signatureBytes != null) {
+      // Decision 2A: move active floating signature to the long-pressed spot
+      setState(() {
+        _overlayRx = target.rx;
+        _overlayRy = target.ry;
+      });
+    } else {
+      _handlePageTapForSignature(target.rx, target.ry);
+    }
+  }
 
-    return W_page_unzoomed * _zoomLevel;
+  Rect? _getCurrentPageVisualRect() {
+    final viewportSize = _getViewportSize();
+    if (viewportSize == null || _pdfPageSizes.isEmpty) return null;
+    return computePageVisualRect(
+      pageIndex: _currentPage - 1,
+      viewportSize: viewportSize,
+      pageSizes: _pdfPageSizes,
+      pageRotations: _pdfPageRotations,
+      zoomLevel: _effectiveZoomLevel,
+      scrollOffset: _safeScrollOffset,
+      pageSpacing: 12.0,
+    );
+  }
+
+  double _getWPageZoomed() {
+    return _getCurrentPageVisualRect()?.width ?? 1.0;
   }
 
   double _getHPageZoomed() {
-    final viewportSize = _getViewportSize();
-    if (viewportSize == null || _pdfPageSizes.isEmpty) return 1.0;
-
-    final pageIndex = _currentPage - 1;
-    if (pageIndex < 0 || pageIndex >= _pdfPageSizes.length) return 1.0;
-    final pdfSize = _pdfPageSizes[pageIndex];
-
-    final int rotation = _pdfPageRotations.length > pageIndex ? _pdfPageRotations[pageIndex] : 0;
-    final bool isRotated90or270 = rotation == 90 || rotation == 270;
-
-    final double W_viewport = viewportSize.width;
-    final double W_pdf = isRotated90or270 ? pdfSize.height : pdfSize.width;
-    final double H_pdf = isRotated90or270 ? pdfSize.width : pdfSize.height;
-
-    final double fitScale = W_viewport / W_pdf;
-    final double H_page_unzoomed = H_pdf * fitScale;
-
-    return H_page_unzoomed * _zoomLevel;
+    return _getCurrentPageVisualRect()?.height ?? 1.0;
   }
 
   Offset _getPageStart() {
-    final viewportSize = _getViewportSize();
-    if (viewportSize == null || _pdfPageSizes.isEmpty) return Offset.zero;
-
-    final pageIndex = _currentPage - 1;
-    if (pageIndex < 0 || pageIndex >= _pdfPageSizes.length) return Offset.zero;
-    final pdfSize = _pdfPageSizes[pageIndex];
-
-    final int rotation = _pdfPageRotations.length > pageIndex ? _pdfPageRotations[pageIndex] : 0;
-    final bool isRotated90or270 = rotation == 90 || rotation == 270;
-
-    final double W_viewport = viewportSize.width;
-    final double H_viewport = viewportSize.height;
-    final double W_pdf = isRotated90or270 ? pdfSize.height : pdfSize.width;
-    final double H_pdf = isRotated90or270 ? pdfSize.width : pdfSize.height;
-
-    final double fitScale = W_viewport / W_pdf;
-    final double W_page_zoomed = W_pdf * fitScale * _zoomLevel;
-
-    double scrollX = 0.0;
-    double scrollY = 0.0;
-    try {
-      scrollX = _pdfViewerController.scrollOffset.dx;
-      scrollY = _pdfViewerController.scrollOffset.dy;
-    } catch (_) {}
-
-    // Calculate unzoomed cumulative Y offset of pages before the current page
-    double unzoomedCumulativeY = 0.0;
-    const double pageSpacing = 12.0;
-    for (int i = 0; i < pageIndex; i++) {
-      final prevSize = _pdfPageSizes[i];
-      final int prevRot = _pdfPageRotations.length > i ? _pdfPageRotations[i] : 0;
-      final bool prevRotated = prevRot == 90 || prevRot == 270;
-      final double prevW = prevRotated ? prevSize.height : prevSize.width;
-      final double prevH = prevRotated ? prevSize.width : prevSize.height;
-      final double prevFitScale = W_viewport / prevW;
-      unzoomedCumulativeY += prevH * prevFitScale + pageSpacing;
-    }
-
-    // Calculate total unzoomed document height to determine if centering is active
-    double unzoomedTotalHeight = 0.0;
-    for (int i = 0; i < _pdfPageSizes.length; i++) {
-      final size = _pdfPageSizes[i];
-      final int rot = _pdfPageRotations.length > i ? _pdfPageRotations[i] : 0;
-      final bool rotated = rot == 90 || rot == 270;
-      final double w = rotated ? size.height : size.width;
-      final double h = rotated ? size.width : size.height;
-      final double fScale = W_viewport / w;
-      unzoomedTotalHeight += h * fScale;
-      if (i < _pdfPageSizes.length - 1) {
-        unzoomedTotalHeight += pageSpacing;
-      }
-    }
-
-    final double totalZoomedHeight = unzoomedTotalHeight * _zoomLevel;
-
-    final double x_page_start = W_viewport > W_page_zoomed
-        ? (W_viewport - W_page_zoomed) / 2
-        : -scrollX * _zoomLevel;
-
-    final double y_page_start = totalZoomedHeight < H_viewport
-        ? (H_viewport - totalZoomedHeight) / 2 + unzoomedCumulativeY * _zoomLevel
-        : (unzoomedCumulativeY - scrollY) * _zoomLevel;
-
-    debugPrint('POSITION DEBUG: zoom=$_zoomLevel, fitScale=$fitScale, scroll=($scrollX, $scrollY), unzoomedCumulativeY=$unzoomedCumulativeY, totalZoomedHeight=$totalZoomedHeight, viewport=(${W_viewport}x${H_viewport}), pageStart=(${x_page_start}, ${y_page_start})');
-
-    return Offset(x_page_start, y_page_start);
+    return _getCurrentPageVisualRect()?.topLeft ?? Offset.zero;
   }
 
   Future<void> _loadSignatureFromBytes(
@@ -4186,8 +4504,8 @@ class _EditorScreenState extends State<EditorScreen> {
     final picker = ImagePicker();
     final XFile? image = await picker.pickImage(
       source: ImageSource.camera,
-      maxWidth: 800,
-      maxHeight: 800,
+      maxWidth: 2048,
+      maxHeight: 2048,
     );
     if (image != null) {
       final bytes = await image.readAsBytes();
@@ -4211,8 +4529,8 @@ class _EditorScreenState extends State<EditorScreen> {
     final picker = ImagePicker();
     final XFile? image = await picker.pickImage(
       source: ImageSource.gallery,
-      maxWidth: 800,
-      maxHeight: 800,
+      maxWidth: 2048,
+      maxHeight: 2048,
     );
     if (image != null) {
       final bytes = await image.readAsBytes();
@@ -4235,15 +4553,19 @@ class _EditorScreenState extends State<EditorScreen> {
   Future<void> _undoLastSignature() async {
     if (_pdfHistoryPaths.isEmpty) return;
     final lastPath = _pdfHistoryPaths.removeLast();
+    final List<PageScanMetadata?>? previousMeta =
+        _metadataHistory.isNotEmpty ? _metadataHistory.removeLast() : null;
     try {
       final file = File(lastPath);
       if (await file.exists()) {
         final bytes = await file.readAsBytes();
-        
 
         _targetPageToRestore = _currentPage;
         setState(() {
           _currentPdfBytes = bytes;
+          if (previousMeta != null) {
+            _pageScanMetadata = previousMeta;
+          }
           _pdfUpdateCounter++;
 
           // Cancel active signature if editing
@@ -4294,13 +4616,14 @@ class _EditorScreenState extends State<EditorScreen> {
       }
     }
 
-    // 2. Open PageEditorScreen
-    final result = await Navigator.push<Uint8List>(
+    // 2. Open PageEditorScreen (passing preserved scan metadata for lossless re-editing)
+    final result = await Navigator.push<PageEditorResult>(
       context,
       MaterialPageRoute(
         builder: (context) => PageEditorScreen(
           pdfBytes: currentPdfBytes,
           isPro: IapService.instance.isPro.value,
+          initialPageScanMetadata: _pageScanMetadata,
         ),
       ),
     );
@@ -4308,11 +4631,14 @@ class _EditorScreenState extends State<EditorScreen> {
     // 3. If edits are returned, save old state to history and update active PDF
     if (result != null) {
       await _pushToHistory(currentPdfBytes);
-      await _autosaveDocumentToArchive(result);
+      await _autosaveDocumentToArchive(result.pdfBytes);
       _targetPageToRestore = _currentPage;
       setState(() {
-        _currentPdfBytes = result;
+        _currentPdfBytes = result.pdfBytes;
+        _pageScanMetadata =
+            List<PageScanMetadata?>.from(result.pageScanMetadata);
         _pdfUpdateCounter++;
+        _hasUnsavedChanges = true;
       });
     }
   }
@@ -4348,6 +4674,13 @@ class _EditorScreenState extends State<EditorScreen> {
       }
       final List<int> saved = doc.saveSync();
       doc.dispose();
+      if (pageIdx >= 0 &&
+          pageIdx < _pageScanMetadata.length &&
+          _pageScanMetadata[pageIdx] != null) {
+        final meta = _pageScanMetadata[pageIdx]!;
+        _pageScanMetadata[pageIdx] =
+            meta.copyWith(rotation: (meta.rotation + 90) % 360);
+      }
       _targetPageToRestore = _currentPage;
       setState(() {
         _currentPdfBytes = Uint8List.fromList(saved);
@@ -4396,6 +4729,9 @@ class _EditorScreenState extends State<EditorScreen> {
 
       // Save old state to history
       await _pushToHistory(currentPdfBytes);
+
+      // Invalidate scan metadata for this page so future scan-edit renders the baked signature
+      _invalidatePageScanMetadata(_currentPage - 1);
 
       // Autosave to internal archive (recent files list)
       await _autosaveDocumentToArchive(bakedBytes);
@@ -4745,17 +5081,14 @@ class _EditorScreenState extends State<EditorScreen> {
         await archiveDir.create(recursive: true);
       }
       
-      final cleanName = widget.pdfName.replaceAll('.pdf', '');
-      if (_currentSessionSignedPath == null) {
-        final timestamp = DateTime.now().millisecondsSinceEpoch;
-        final filename = '${cleanName}_signed_$timestamp.pdf';
-        _currentSessionSignedPath = '${archiveDir.path}/$filename';
-      }
-      final file = File(_currentSessionSignedPath!);
+      final targetPath = await _resolveArchiveTargetPath(archiveDir);
+      final file = File(targetPath);
       await file.writeAsBytes(finalBytes);
       _hasUnsavedChanges = false;
       archiveRevision.value++;
-      final filename = _currentSessionSignedPath!.split(Platform.isWindows ? '\\' : '/').last;
+      final filename = _wasExplicitlyRenamed
+          ? ensurePdfExtension(_documentName)
+          : targetPath.split(Platform.isWindows ? '\\' : '/').last;
 
       // Attempt to save to public Downloads or chosen folder
       String? targetDirPath;
@@ -4829,19 +5162,15 @@ class _EditorScreenState extends State<EditorScreen> {
         await archiveDir.create(recursive: true);
       }
       
-      final cleanName = widget.pdfName.replaceAll('.pdf', '');
-      if (_currentSessionSignedPath == null) {
-        final timestamp = DateTime.now().millisecondsSinceEpoch;
-        final filename = '${cleanName}_signed_$timestamp.pdf';
-        _currentSessionSignedPath = '${archiveDir.path}/$filename';
-      }
-      final file = File(_currentSessionSignedPath!);
+      final targetPath = await _resolveArchiveTargetPath(archiveDir);
+      final file = File(targetPath);
       await file.writeAsBytes(finalBytes);
       _hasUnsavedChanges = false;
       archiveRevision.value++;
 
       await Share.shareXFiles(
-        [XFile(file.path)],
+        [XFile(file.path, mimeType: 'application/pdf', name: ensurePdfExtension(_documentName))],
+        subject: ensurePdfExtension(_documentName),
         text: getStr('app_title'),
       );
     } catch (e) {
@@ -4901,15 +5230,18 @@ class _EditorScreenState extends State<EditorScreen> {
 
   Future<String?> _promptCaption(BuildContext context, String currentCaption) async {
     final controller = TextEditingController(text: currentCaption);
-    final isRtl = appLanguage.value == 'he';
+    final isRtlLang = isRtl(appLanguage.value);
     return showDialog<String>(
       context: context,
       builder: (context) => Directionality(
-        textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
+        textDirection: isRtlLang ? TextDirection.rtl : TextDirection.ltr,
         child: AlertDialog(
+          scrollable: true,
           title: Text(getStr('stamp_caption')),
           content: TextField(
             controller: controller,
+            maxLines: 1,
+            textAlignVertical: TextAlignVertical.center,
             decoration: InputDecoration(
               hintText: getStr('stamp_label_prompt_hint'),
             ),
@@ -4980,14 +5312,11 @@ class _EditorScreenState extends State<EditorScreen> {
       final resultBytes = Uint8List.fromList(sfDoc.saveSync());
       sfDoc.dispose();
 
-      // Save to temp history
-      final tempDir = await getTemporaryDirectory();
-      final historyPath = '${tempDir.path}/history_batch_${DateTime.now().millisecondsSinceEpoch}.pdf';
-      await File(historyPath).writeAsBytes(resultBytes);
+      await _pushToHistory(currentPdfBytes);
+      _invalidateAllScanMetadata();
 
       setState(() {
         _currentPdfBytes = resultBytes;
-        _pdfHistoryPaths.add(historyPath);
         _pdfUpdateCounter++;
         _hasUnsavedChanges = true;
       });
@@ -5080,6 +5409,8 @@ class _EditorScreenState extends State<EditorScreen> {
                 }
                 final result = await WatermarkEditorDialog.show(context, currentPdfBytes, _pdfViewerController.pageCount);
                 if (result != null) {
+                  await _pushToHistory(currentPdfBytes);
+                  _invalidateAllScanMetadata();
                   setState(() {
                     _currentPdfBytes = result;
                     _pdfUpdateCounter++;
@@ -5103,11 +5434,13 @@ class _EditorScreenState extends State<EditorScreen> {
                   MaterialPageRoute(
                     builder: (context) => PdfCompressorScreen(
                       initialPdfBytes: currentPdfBytes,
-                      initialFileName: widget.pdfName,
+                      initialFileName: _documentName,
                     ),
                   ),
                 );
                 if (result is Uint8List) {
+                  await _pushToHistory(currentPdfBytes);
+                  _invalidateAllScanMetadata();
                   setState(() {
                     _currentPdfBytes = result;
                     _pdfUpdateCounter++;
@@ -5411,14 +5744,33 @@ class _EditorScreenState extends State<EditorScreen> {
         child: Scaffold(
           appBar: AppBar(
             centerTitle: false,
-            title: Text(
-              widget.pdfName,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textDirection: RegExp(r'[\u0590-\u05FF]').hasMatch(widget.pdfName)
-                  ? TextDirection.rtl
-                  : TextDirection.ltr,
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c.textPrimary),
+            title: Tooltip(
+              message: getStr('rename_document_tooltip'),
+              child: InkWell(
+                onTap: _promptAndRenameDocument,
+                borderRadius: BorderRadius.circular(8),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          _documentName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textDirection: RegExp(r'[\u0590-\u05FF]').hasMatch(_documentName)
+                              ? TextDirection.rtl
+                              : TextDirection.ltr,
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c.textPrimary),
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                      Icon(Icons.edit_outlined, size: 15, color: c.textSecondary),
+                    ],
+                  ),
+                ),
+              ),
             ),
             actions: [
               if (_pdfHistoryPaths.isNotEmpty)
@@ -5430,12 +5782,14 @@ class _EditorScreenState extends State<EditorScreen> {
               ValueListenableBuilder<bool>(
                 valueListenable: IapService.instance.isPro,
                 builder: (builderContext, isProUnlocked, child) {
+                  // Decision 1A: unlock Page Editor for scan/image documents created in this session
+                  final bool canEditPages = isProUnlocked || widget.openedFromScanOrImage;
                   return IconButton(
                     icon: Stack(
                       clipBehavior: Clip.none,
                       children: [
                         const Icon(Icons.auto_stories_outlined),
-                        if (!isProUnlocked)
+                        if (!canEditPages)
                           PositionedDirectional(
                             end: -4,
                             top: -4,
@@ -5453,7 +5807,7 @@ class _EditorScreenState extends State<EditorScreen> {
                       ],
                     ),
                     onPressed: () {
-                      if (isProUnlocked) {
+                      if (canEditPages) {
                         _openPageEditor(context);
                       } else {
                         PremiumPaywall.show(context);
@@ -5521,121 +5875,113 @@ class _EditorScreenState extends State<EditorScreen> {
                               ? getStr('page_indicator')
                                   .replaceAll('{current}', '$_currentPage')
                                   .replaceAll('{total}', '${_pdfPageSizes.length}')
-                              : widget.pdfName,
+                              : _documentName,
                           hint: _activeTool == EditTool.signature
                               ? (_signatureBytes == null
                                   ? getStr('a11y_canvas_tap_place_hint')
                                   : getStr('a11y_canvas_move_hint'))
                               : null,
-                          child: Directionality(
-                            textDirection: TextDirection.ltr,
-                            child: SfPdfViewer.memory(
-                            currentPdfBytes,
-                            key: ValueKey('pdf_viewer_$_pdfUpdateCounter'),
-                            controller: _pdfViewerController,
-                            canShowScrollHead: false,
-                            pageLayoutMode: PdfPageLayoutMode.continuous,
-                            pageSpacing: 12,
-                            scrollDirection: PdfScrollDirection.vertical,
-                            enableTextSelection: false,
-                            enableDocumentLinkAnnotation: false,
-                            onTap: (PdfGestureDetails details) {
-                              if (_activeTool != EditTool.signature || _isProcessing || _isSamplingColor) return;
-                              final pageIndex = details.pageNumber - 1;
-                              if (pageIndex < 0 || pageIndex >= _pdfPageSizes.length) return;
+                          // Non-competing Listener detects stationary 450ms long-press
+                          // while letting SfPdfViewer handle scroll, pan, pinch-to-zoom,
+                          // and double-tap zoom natively with zero gesture interference.
+                          child: Listener(
+                            behavior: HitTestBehavior.translucent,
+                            onPointerDown: _onPdfPointerDown,
+                            onPointerMove: _onPdfPointerMove,
+                            onPointerUp: _onPdfPointerUp,
+                            onPointerCancel: _onPdfPointerCancel,
+                            child: Directionality(
+                              textDirection: TextDirection.ltr,
+                              child: SfPdfViewer.memory(
+                                currentPdfBytes,
+                                key: ValueKey('pdf_viewer_$_pdfUpdateCounter'),
+                                controller: _pdfViewerController,
+                                canShowScrollHead: false,
+                                canShowScrollStatus: false,
+                                pageLayoutMode: PdfPageLayoutMode.continuous,
+                                pageSpacing: 12,
+                                scrollDirection: PdfScrollDirection.vertical,
+                                enableDoubleTapZooming: true,
+                                maxZoomLevel: 6.0,
+                                interactionMode: PdfInteractionMode.pan,
+                                enableTextSelection: false,
+                                enableDocumentLinkAnnotation: false,
+                                onDocumentLoaded: (PdfDocumentLoadedDetails details) {
+                                  try {
+                                    final formFields = _pdfViewerController.getFormFields();
+                                    for (final field in formFields) {
+                                      field.readOnly = true;
+                                    }
+                                  } catch (e) {
+                                    debugPrint('Error locking form fields: $e');
+                                  }
 
-                              final double pdfWidth = _pdfPageSizes[pageIndex].width;
-                              final double pdfHeight = _pdfPageSizes[pageIndex].height;
-                              final int rotation = _pdfPageRotations.length > pageIndex ? _pdfPageRotations[pageIndex] : 0;
-                              final bool isRotated = rotation == 90 || rotation == 270;
-                              final double visualWidth = isRotated ? pdfHeight : pdfWidth;
-                              final double visualHeight = isRotated ? pdfWidth : pdfHeight;
-                              final double rx = (details.pagePosition.dx / visualWidth).clamp(0.0, 1.0);
-                              final double ry = (details.pagePosition.dy / visualHeight).clamp(0.0, 1.0);
+                                  if (_targetPageToRestore != null) {
+                                    final int targetPage = _targetPageToRestore!;
+                                    _targetPageToRestore = null;
+                                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                                      _pdfViewerController.jumpToPage(targetPage);
+                                    });
+                                  }
 
-                              if (details.pageNumber != _currentPage) {
-                                setState(() => _currentPage = details.pageNumber);
-                              }
+                                  final List<Size> sizes = [];
+                                  final List<int> rotations = [];
+                                  for (int i = 0; i < details.document.pages.count; i++) {
+                                    final page = details.document.pages[i];
+                                    sizes.add(Size(page.size.width, page.size.height));
+                                    int rotationAngle = 0;
+                                    switch (page.rotation) {
+                                      case sf.PdfPageRotateAngle.rotateAngle90:
+                                        rotationAngle = 90;
+                                        break;
+                                      case sf.PdfPageRotateAngle.rotateAngle180:
+                                        rotationAngle = 180;
+                                        break;
+                                      case sf.PdfPageRotateAngle.rotateAngle270:
+                                        rotationAngle = 270;
+                                        break;
+                                      default:
+                                        rotationAngle = 0;
+                                    }
+                                    rotations.add(rotationAngle);
+                                  }
+                                  setState(() {
+                                    _pdfPageSizes = sizes;
+                                    _pdfPageRotations = rotations;
+                                    _zoomLevel = _pdfViewerController.zoomLevel > 0
+                                        ? _pdfViewerController.zoomLevel
+                                        : 1.0;
+                                  });
 
-                              if (_signatureBytes != null) {
-                                setState(() {
-                                  _overlayRx = rx;
-                                  _overlayRy = ry;
-                                });
-                              } else {
-                                _handlePageTapForSignature(rx, ry);
-                              }
-                            },
-                            onDocumentLoaded: (PdfDocumentLoadedDetails details) {
-                              try {
-                                final formFields = _pdfViewerController.getFormFields();
-                                for (final field in formFields) {
-                                  field.readOnly = true;
-                                }
-                              } catch (e) {
-                                debugPrint('Error locking form fields: $e');
-                              }
-
-                              if (_targetPageToRestore != null) {
-                                final int targetPage = _targetPageToRestore!;
-                                _targetPageToRestore = null;
-                                WidgetsBinding.instance.addPostFrameCallback((_) {
-                                  _pdfViewerController.jumpToPage(targetPage);
-                                });
-                              }
-
-                              final List<Size> sizes = [];
-                              final List<int> rotations = [];
-                              for (int i = 0; i < details.document.pages.count; i++) {
-                                final page = details.document.pages[i];
-                                sizes.add(Size(page.size.width, page.size.height));
-                                int rotationAngle = 0;
-                                switch (page.rotation) {
-                                  case sf.PdfPageRotateAngle.rotateAngle90:
-                                    rotationAngle = 90;
-                                    break;
-                                  case sf.PdfPageRotateAngle.rotateAngle180:
-                                    rotationAngle = 180;
-                                    break;
-                                  case sf.PdfPageRotateAngle.rotateAngle270:
-                                    rotationAngle = 270;
-                                    break;
-                                  default:
-                                    rotationAngle = 0;
-                                }
-                                rotations.add(rotationAngle);
-                              }
-                              setState(() {
-                                _pdfPageSizes = sizes;
-                                _pdfPageRotations = rotations;
-                                _zoomLevel = 1.0;
-                              });
-
-                              if (widget.assistantRequest != null && !_hasAppliedAssistantRequest) {
-                                _hasAppliedAssistantRequest = true;
-                                _prepareAssistantQuickSign(
-                                  widget.assistantRequest!,
-                                  details.document.pages.count,
-                                );
-                              }
-                            },
-                            onZoomLevelChanged: (PdfZoomDetails details) {
-                              _zoomLevel = details.newZoomLevel;
-                              if (_signatureBytes != null) {
-                                setState(() {});
-                              }
-                            },
-                            onPageChanged: (PdfPageChangedDetails details) {
-                              if (_currentPage != details.newPageNumber) {
-                                setState(() {
-                                  _currentPage = details.newPageNumber;
-                                  _zoomLevel = 1.0;
-                                });
-                              }
-                            },
+                                  if (widget.assistantRequest != null && !_hasAppliedAssistantRequest) {
+                                    _hasAppliedAssistantRequest = true;
+                                    _prepareAssistantQuickSign(
+                                      widget.assistantRequest!,
+                                      details.document.pages.count,
+                                    );
+                                  }
+                                },
+                                onZoomLevelChanged: (PdfZoomDetails details) {
+                                  final double prev = _zoomLevel;
+                                  _zoomLevel = details.newZoomLevel;
+                                  if (_signatureBytes != null ||
+                                      (prev > 1.08) != (_zoomLevel > 1.08) ||
+                                      _zoomLevel > 1.08) {
+                                    setState(() {});
+                                  }
+                                },
+                                onPageChanged: (PdfPageChangedDetails details) {
+                                  if (_currentPage != details.newPageNumber) {
+                                    setState(() {
+                                      _currentPage = details.newPageNumber;
+                                      _zoomLevel = _effectiveZoomLevel;
+                                    });
+                                  }
+                                },
+                              ),
+                            ),
                           ),
                         ),
-                      ),
                       ),
                     );
                   },
@@ -6055,28 +6401,90 @@ class _EditorScreenState extends State<EditorScreen> {
                 ),
               ),
 
-              // Floating Page Number Indicator (RTL-aware + tabular figures)
+              // Brief visual ripple feedback at the long-press placement point
+              if (_longPressRipplePos != null)
+                Positioned(
+                  left: _longPressRipplePos!.dx - 24,
+                  top: _longPressRipplePos!.dy - 24,
+                  child: IgnorePointer(
+                    child: Container(
+                      width: 48,
+                      height: 48,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: c.brandPrimary.withValues(alpha: 0.22),
+                        border: Border.all(
+                          color: c.brandPrimary,
+                          width: 2.0,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+
+              // Floating Page Number Indicator + Zoom Reset Pill (RTL-aware + tabular figures)
               if (_pdfPageSizes.isNotEmpty)
                 PositionedDirectional(
                   bottom: 20 + (_activeTool == EditTool.pencil || _activeTool == EditTool.eraser ? 148 : 68),
                   start: 16,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF111827).withValues(alpha: 0.82),
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Text(
-                      getStr('page_indicator')
-                          .replaceAll('{current}', '$_currentPage')
-                          .replaceAll('{total}', '${_pdfPageSizes.length}'),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        fontFeatures: [FontFeature.tabularFigures()],
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF111827).withValues(alpha: 0.82),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Text(
+                          getStr('page_indicator')
+                              .replaceAll('{current}', '$_currentPage')
+                              .replaceAll('{total}', '${_pdfPageSizes.length}'),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
                       ),
-                    ),
+                      if (_zoomLevel > 1.08) ...[
+                        const SizedBox(width: 8),
+                        Material(
+                          color: const Color(0xFF111827).withValues(alpha: 0.82),
+                          borderRadius: BorderRadius.circular(16),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(16),
+                            onTap: () {
+                              _pdfViewerController.zoomLevel = 1.0;
+                              setState(() => _zoomLevel = 1.0);
+                            },
+                            child: Tooltip(
+                              message: getStr('reset_zoom'),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.zoom_out_map_rounded, size: 14, color: Colors.white),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      '${_zoomLevel.toStringAsFixed(1)}x',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        fontFeatures: [FontFeature.tabularFigures()],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
 
@@ -6379,6 +6787,12 @@ class _SignatureCropEditorScreenState extends State<SignatureCropEditorScreen> {
   Uint8List? _previewRawPixels;
   ui.Image? _processedPreviewImage;
 
+  SignatureInkAnalysis? _cachedAnalysis;
+  int _cachedLeft = -1;
+  int _cachedTop = -1;
+  int _cachedRight = -1;
+  int _cachedBottom = -1;
+
   bool _isLoading = true;
   bool _isSaving = false;
 
@@ -6388,8 +6802,8 @@ class _SignatureCropEditorScreenState extends State<SignatureCropEditorScreen> {
   double cropRight = 0.9;
   double cropBottom = 0.9;
 
-  // Cleaning Settings
-  double _thresholdValue = 180.0;
+  // Cleaning Settings: 0.0 is auto-calibrated baseline; slider only fine-tunes.
+  double _fineTune = 0.0;
   String _inkColor = 'original'; // 'original', 'black', 'blue'
 
   int _activeCorner = -1; // 0: TL, 1: TR, 2: BL, 3: BR
@@ -6398,6 +6812,17 @@ class _SignatureCropEditorScreenState extends State<SignatureCropEditorScreen> {
 
   bool _isProcessingPreview = false;
   bool _needsProcessAgain = false;
+
+  SignatureInkColor _parseInkColor(String value) {
+    switch (value) {
+      case 'black':
+        return SignatureInkColor.black;
+      case 'blue':
+        return SignatureInkColor.blue;
+      default:
+        return SignatureInkColor.original;
+    }
+  }
 
   @override
   void initState() {
@@ -6414,6 +6839,7 @@ class _SignatureCropEditorScreenState extends State<SignatureCropEditorScreen> {
 
       final int origW = imageOriginal.width;
       final int origH = imageOriginal.height;
+      imageOriginal.dispose();
 
       // Downsample to max dimension 600 for fast real-time preview processing
       int targetW = origW;
@@ -6441,14 +6867,7 @@ class _SignatureCropEditorScreenState extends State<SignatureCropEditorScreen> {
 
       _previewImage = previewImage;
       _previewRawPixels = bd.buffer.asUint8List();
-
-      // Dynamic default threshold calculation
-      double maxBrightness = 0;
-      for (int i = 0; i < _previewRawPixels!.length; i += 4) {
-        final double b = (_previewRawPixels![i] + _previewRawPixels![i + 1] + _previewRawPixels![i + 2]) / 3.0;
-        if (b > maxBrightness) maxBrightness = b;
-      }
-      _thresholdValue = (maxBrightness - 45.0).clamp(100.0, 245.0);
+      _cachedAnalysis = null;
 
       setState(() {
         _isLoading = false;
@@ -6489,74 +6908,47 @@ class _SignatureCropEditorScreenState extends State<SignatureCropEditorScreen> {
 
     final int left = (cropLeft * width).round().clamp(0, width - 1);
     final int top = (cropTop * height).round().clamp(0, height - 1);
-    final int right = (cropRight * width).round().clamp(0, width - 1);
-    final int bottom = (cropBottom * height).round().clamp(0, height - 1);
+    final int right = (cropRight * width).round().clamp(left, width - 1);
+    final int bottom = (cropBottom * height).round().clamp(top, height - 1);
 
     final int croppedWidth = right - left + 1;
     final int croppedHeight = bottom - top + 1;
 
     if (croppedWidth <= 0 || croppedHeight <= 0) return;
 
-    final Uint8List destPixels = Uint8List(croppedWidth * croppedHeight * 4);
-
-    for (int y = 0; y < croppedHeight; y++) {
-      for (int x = 0; x < croppedWidth; x++) {
-        final int srcOffset = ((y + top) * width + (x + left)) * 4;
-        final int destOffset = (y * croppedWidth + x) * 4;
-
-        final int r = _previewRawPixels![srcOffset];
-        final int g = _previewRawPixels![srcOffset + 1];
-        final int b = _previewRawPixels![srcOffset + 2];
-        final int a = _previewRawPixels![srcOffset + 3];
-
-        if (a < 10) {
-          destPixels[destOffset] = 0;
-          destPixels[destOffset + 1] = 0;
-          destPixels[destOffset + 2] = 0;
-          destPixels[destOffset + 3] = 0;
-          continue;
-        }
-
-        final double brightness = (r + g + b) / 3.0;
-
-        if (brightness > _thresholdValue) {
-          destPixels[destOffset] = 0;
-          destPixels[destOffset + 1] = 0;
-          destPixels[destOffset + 2] = 0;
-          destPixels[destOffset + 3] = 0;
-        } else {
-          final double fadeRange = 20.0;
-          double alphaPercent = 1.0;
-          if (_thresholdValue - brightness < fadeRange) {
-            alphaPercent = (_thresholdValue - brightness) / fadeRange;
-          }
-          final int alpha = (alphaPercent * 255).round().clamp(0, 255);
-
-          if (_inkColor == 'black') {
-            destPixels[destOffset] = 0;
-            destPixels[destOffset + 1] = 0;
-            destPixels[destOffset + 2] = 0;
-            destPixels[destOffset + 3] = alpha;
-          } else if (_inkColor == 'blue') {
-            destPixels[destOffset] = 16;
-            destPixels[destOffset + 1] = 37;
-            destPixels[destOffset + 2] = 122;
-            destPixels[destOffset + 3] = alpha;
-          } else {
-            destPixels[destOffset] = r;
-            destPixels[destOffset + 1] = g;
-            destPixels[destOffset + 2] = b;
-            destPixels[destOffset + 3] = alpha;
-          }
-        }
-      }
+    if (_cachedAnalysis == null ||
+        _cachedLeft != left ||
+        _cachedTop != top ||
+        _cachedRight != right ||
+        _cachedBottom != bottom) {
+      _cachedAnalysis = SignatureCleaner.analyzeCroppedRgba(
+        fullRgba: _previewRawPixels!,
+        fullWidth: width,
+        fullHeight: height,
+        cropLeft: left,
+        cropTop: top,
+        cropRight: right,
+        cropBottom: bottom,
+        bgGridMaxDim: 160,
+      );
+      _cachedLeft = left;
+      _cachedTop = top;
+      _cachedRight = right;
+      _cachedBottom = bottom;
     }
+
+    final cleaned = SignatureCleaner.renderCleanedPixels(
+      _cachedAnalysis!,
+      fineTune: _fineTune,
+      inkColor: _parseInkColor(_inkColor),
+      autoTrim: false,
+    );
 
     final completer = Completer<ui.Image>();
     ui.decodeImageFromPixels(
-      destPixels,
-      croppedWidth,
-      croppedHeight,
+      cleaned.pixels,
+      cleaned.width,
+      cleaned.height,
       ui.PixelFormat.rgba8888,
       completer.complete,
     );
@@ -6566,6 +6958,8 @@ class _SignatureCropEditorScreenState extends State<SignatureCropEditorScreen> {
       setState(() {
         _processedPreviewImage = processedImg;
       });
+    } else {
+      processedImg.dispose();
     }
   }
 
@@ -6578,88 +6972,49 @@ class _SignatureCropEditorScreenState extends State<SignatureCropEditorScreen> {
     final int height = image.height;
 
     final ByteData? bd = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+    image.dispose();
     if (bd == null) return widget.imageBytes;
 
     final Uint8List pixels = bd.buffer.asUint8List();
 
-    int left = (cropLeft * width).round().clamp(0, width - 1);
-    int top = (cropTop * height).round().clamp(0, height - 1);
-    int right = (cropRight * width).round().clamp(0, width - 1);
-    int bottom = (cropBottom * height).round().clamp(0, height - 1);
+    final int left = (cropLeft * width).round().clamp(0, width - 1);
+    final int top = (cropTop * height).round().clamp(0, height - 1);
+    final int right = (cropRight * width).round().clamp(left, width - 1);
+    final int bottom = (cropBottom * height).round().clamp(top, height - 1);
 
-    int croppedWidth = right - left + 1;
-    int croppedHeight = bottom - top + 1;
+    final CleanedRgbaResult result = await compute(cleanSignatureRgbaIsolate, {
+      'fullRgba': pixels,
+      'fullWidth': width,
+      'fullHeight': height,
+      'cropLeft': left,
+      'cropTop': top,
+      'cropRight': right,
+      'cropBottom': bottom,
+      'fineTune': _fineTune,
+      'inkColorIndex': _parseInkColor(_inkColor).index,
+      'autoTrim': true,
+      'bgGridMaxDim': 200,
+    });
 
-    if (croppedWidth <= 0 || croppedHeight <= 0) return widget.imageBytes;
-
-    final Uint8List destPixels = Uint8List(croppedWidth * croppedHeight * 4);
-
-    for (int y = 0; y < croppedHeight; y++) {
-      for (int x = 0; x < croppedWidth; x++) {
-        final int srcOffset = ((y + top) * width + (x + left)) * 4;
-        final int destOffset = (y * croppedWidth + x) * 4;
-
-        final int r = pixels[srcOffset];
-        final int g = pixels[srcOffset + 1];
-        final int b = pixels[srcOffset + 2];
-        final int a = pixels[srcOffset + 3];
-
-        if (a < 10) {
-          destPixels[destOffset] = 0;
-          destPixels[destOffset + 1] = 0;
-          destPixels[destOffset + 2] = 0;
-          destPixels[destOffset + 3] = 0;
-          continue;
-        }
-
-        final double brightness = (r + g + b) / 3.0;
-
-        if (brightness > _thresholdValue) {
-          destPixels[destOffset] = 0;
-          destPixels[destOffset + 1] = 0;
-          destPixels[destOffset + 2] = 0;
-          destPixels[destOffset + 3] = 0;
-        } else {
-          final double fadeRange = 20.0;
-          double alphaPercent = 1.0;
-          if (_thresholdValue - brightness < fadeRange) {
-            alphaPercent = (_thresholdValue - brightness) / fadeRange;
-          }
-          final int alpha = (alphaPercent * 255).round().clamp(0, 255);
-
-          if (_inkColor == 'black') {
-            destPixels[destOffset] = 0;
-            destPixels[destOffset + 1] = 0;
-            destPixels[destOffset + 2] = 0;
-            destPixels[destOffset + 3] = alpha;
-          } else if (_inkColor == 'blue') {
-            destPixels[destOffset] = 16;
-            destPixels[destOffset + 1] = 37;
-            destPixels[destOffset + 2] = 122;
-            destPixels[destOffset + 3] = alpha;
-          } else {
-            destPixels[destOffset] = r;
-            destPixels[destOffset + 1] = g;
-            destPixels[destOffset + 2] = b;
-            destPixels[destOffset + 3] = alpha;
-          }
-        }
-      }
-    }
+    if (result.width <= 0 || result.height <= 0) return widget.imageBytes;
 
     final completer = Completer<ui.Image>();
     ui.decodeImageFromPixels(
-      destPixels,
-      croppedWidth,
-      croppedHeight,
+      result.pixels,
+      result.width,
+      result.height,
       ui.PixelFormat.rgba8888,
       completer.complete,
     );
     final croppedImage = await completer.future;
 
-    final ByteData? pngData = await croppedImage.toByteData(format: ui.ImageByteFormat.png);
-    if (pngData == null) return widget.imageBytes;
-    return pngData.buffer.asUint8List();
+    try {
+      final ByteData? pngData = await croppedImage.toByteData(format: ui.ImageByteFormat.png);
+      if (pngData == null) return widget.imageBytes;
+      return pngData.buffer.asUint8List();
+    } finally {
+      croppedImage.dispose();
+    }
   }
 
   void _onSave() async {
@@ -6840,69 +7195,161 @@ class _SignatureCropEditorScreenState extends State<SignatureCropEditorScreen> {
                       Expanded(
                         flex: 3,
                         child: Container(
-                          padding: const EdgeInsets.all(16),
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                           color: Theme.of(context).colorScheme.surface,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              // 1. Ink color picker
-                              Text(
-                                getStr('select_ink_color'),
-                                style: TextStyle(fontWeight: FontWeight.w700, color: c.textPrimary),
-                              ),
-                              const SizedBox(height: 6),
-                              Row(
+                          child: LayoutBuilder(
+                            builder: (context, bottomConstraints) {
+                              final bool isShort = bottomConstraints.maxHeight < 250;
+                              final controls = Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                mainAxisSize: isShort ? MainAxisSize.min : MainAxisSize.max,
                                 children: [
-                                  _inkColorButton(getStr('ink_original'), 'original'),
-                                  const SizedBox(width: 8),
-                                  _inkColorButton(getStr('ink_black'), 'black'),
-                                  const SizedBox(width: 8),
-                                  _inkColorButton(getStr('ink_blue'), 'blue'),
-                                ],
-                              ),
-                              const SizedBox(height: 12),
-                              // 2. Sensitivity Slider
-                              Text(
-                                getStr('sensitivity'),
-                                style: TextStyle(fontWeight: FontWeight.w700, color: c.textPrimary),
-                              ),
-                              Slider(
-                                value: _thresholdValue,
-                                min: 50.0,
-                                max: 250.0,
-                                onChanged: (val) {
-                                  setState(() {
-                                    _thresholdValue = val;
-                                  });
-                                  _triggerPreviewUpdate();
-                                },
-                              ),
-                              const SizedBox(height: 8),
-                              // 3. Live Preview
-                              Text(
-                                getStr('preview_transparent'),
-                                style: TextStyle(fontWeight: FontWeight.w700, color: c.textPrimary),
-                              ),
-                              const SizedBox(height: 6),
-                              Expanded(
-                                child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(8),
-                                  child: CustomPaint(
-                                    painter: CheckerboardPainter(),
-                                    child: Container(
-                                      width: double.infinity,
-                                      alignment: Alignment.center,
-                                      child: _processedPreviewImage != null
-                                          ? RawImage(
-                                              image: _processedPreviewImage,
-                                              fit: BoxFit.contain,
-                                            )
-                                          : const CircularProgressIndicator(),
+                                  // 1. Ink color picker
+                                  Text(
+                                    getStr('select_ink_color'),
+                                    style: TextStyle(fontWeight: FontWeight.w700, color: c.textPrimary),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Row(
+                                    children: [
+                                      _inkColorButton(getStr('ink_original'), 'original'),
+                                      const SizedBox(width: 8),
+                                      _inkColorButton(getStr('ink_black'), 'black'),
+                                      const SizedBox(width: 8),
+                                      _inkColorButton(getStr('ink_blue'), 'blue'),
+                                    ],
+                                  ),
+                                  SizedBox(height: isShort ? 8 : 10),
+                                  // 2. Auto Fine-Tune Slider
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          getStr('cleanup_fine_tune'),
+                                          style: TextStyle(fontWeight: FontWeight.w700, color: c.textPrimary),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: _fineTune.abs() < 0.02 ? c.successSubtle : c.brandPrimarySubtle,
+                                          borderRadius: BorderRadius.circular(AppRadius.chip),
+                                        ),
+                                        child: Text(
+                                          _fineTune.abs() < 0.02
+                                              ? getStr('cleanup_auto')
+                                              : '${_fineTune > 0 ? '+' : ''}${(_fineTune * 100).round()}%',
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: _fineTune.abs() < 0.02 ? c.success : c.brandPrimary,
+                                          ),
+                                        ),
+                                      ),
+                                      if (_fineTune.abs() >= 0.02)
+                                        TextButton(
+                                          style: TextButton.styleFrom(
+                                            minimumSize: const Size(0, 30),
+                                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                            visualDensity: VisualDensity.compact,
+                                          ),
+                                          onPressed: () {
+                                            setState(() => _fineTune = 0.0);
+                                            _triggerPreviewUpdate();
+                                          },
+                                          child: Text(
+                                            getStr('cleanup_reset_auto'),
+                                            style: const TextStyle(fontSize: 12),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                  SliderTheme(
+                                    data: SliderTheme.of(context).copyWith(
+                                      trackHeight: 4,
+                                      overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+                                    ),
+                                    child: Slider(
+                                      value: _fineTune,
+                                      min: -1.0,
+                                      max: 1.0,
+                                      onChanged: (val) {
+                                        setState(() {
+                                          _fineTune = val.abs() < 0.04 ? 0.0 : val;
+                                        });
+                                        _triggerPreviewUpdate();
+                                      },
                                     ),
                                   ),
-                                ),
-                              ),
-                            ],
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text(
+                                        getStr('cleanup_keep_more_ink'),
+                                        style: TextStyle(fontSize: 11, color: c.textSecondary),
+                                      ),
+                                      Text(
+                                        getStr('cleanup_cleaner_bg'),
+                                        style: TextStyle(fontSize: 11, color: c.textSecondary),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 6),
+                                  // 3. Live Preview
+                                  Text(
+                                    getStr('preview_transparent'),
+                                    style: TextStyle(fontWeight: FontWeight.w700, color: c.textPrimary),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  if (isShort)
+                                    SizedBox(
+                                      height: 96,
+                                      child: ClipRRect(
+                                        borderRadius: BorderRadius.circular(8),
+                                        child: CustomPaint(
+                                          painter: CheckerboardPainter(),
+                                          child: Container(
+                                            width: double.infinity,
+                                            alignment: Alignment.center,
+                                            child: _processedPreviewImage != null
+                                                ? RawImage(
+                                                    image: _processedPreviewImage,
+                                                    fit: BoxFit.contain,
+                                                  )
+                                                : const CircularProgressIndicator(),
+                                          ),
+                                        ),
+                                      ),
+                                    )
+                                  else
+                                    Expanded(
+                                      child: ClipRRect(
+                                        borderRadius: BorderRadius.circular(8),
+                                        child: CustomPaint(
+                                          painter: CheckerboardPainter(),
+                                          child: Container(
+                                            width: double.infinity,
+                                            alignment: Alignment.center,
+                                            child: _processedPreviewImage != null
+                                                ? RawImage(
+                                                    image: _processedPreviewImage,
+                                                    fit: BoxFit.contain,
+                                                  )
+                                                : const CircularProgressIndicator(),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              );
+
+                              if (isShort) {
+                                return SingleChildScrollView(child: controls);
+                              }
+                              return controls;
+                            },
                           ),
                         ),
                       ),
@@ -7261,11 +7708,75 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
   }
 }
 
-class PdfReaderScreen extends StatelessWidget {
+class PdfReaderScreen extends StatefulWidget {
   final File file;
   final String displayName;
 
   const PdfReaderScreen({super.key, required this.file, required this.displayName});
+
+  @override
+  State<PdfReaderScreen> createState() => _PdfReaderScreenState();
+}
+
+class _PdfReaderScreenState extends State<PdfReaderScreen> {
+  late File _currentFile;
+  late String _displayName;
+  int _viewerRevision = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _currentFile = widget.file;
+    _displayName = widget.displayName;
+  }
+
+  Future<void> _promptAndRename() async {
+    final newBaseName = await showRenameDocumentDialog(
+      context,
+      currentName: _displayName,
+    );
+    if (newBaseName == null || !mounted) return;
+
+    try {
+      final parentDir = _currentFile.parent;
+      final targetPath = await resolveUniqueArchiveFilePath(
+        parentDir,
+        newBaseName,
+        currentPath: _currentFile.path,
+      );
+      if (targetPath != _currentFile.path && await _currentFile.exists()) {
+        final renamedFile = await _currentFile.rename(targetPath);
+        final updatedDisplay = getPdfDisplayName(renamedFile);
+        archiveRevision.value++;
+        if (!mounted) return;
+        setState(() {
+          _currentFile = renamedFile;
+          _displayName = updatedDisplay;
+          _viewerRevision++;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              getStr('rename_document_success')
+                  .replaceAll('{name}', updatedDisplay),
+            ),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      }
+    } catch (e) {
+      debugPrint('Error renaming archived PDF: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              friendlyErrorMessage(e, fallbackMessage: getStr('generic_error')),
+            ),
+          ),
+        );
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -7275,11 +7786,33 @@ class PdfReaderScreen extends StatelessWidget {
       textDirection: isRtlLang ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
         appBar: AppBar(
-          title: Text(
-            displayName,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c.textPrimary),
+          title: Tooltip(
+            message: getStr('rename_document_tooltip'),
+            child: InkWell(
+              onTap: _promptAndRename,
+              borderRadius: BorderRadius.circular(8),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        _displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textDirection: RegExp(r'[\u0590-\u05FF]').hasMatch(_displayName)
+                            ? TextDirection.rtl
+                            : TextDirection.ltr,
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c.textPrimary),
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    Icon(Icons.edit_outlined, size: 15, color: c.textSecondary),
+                  ],
+                ),
+              ),
+            ),
           ),
           actions: [
             IconButton(
@@ -7287,14 +7820,23 @@ class PdfReaderScreen extends StatelessWidget {
               tooltip: getStr('edit_sign'),
               onPressed: () async {
                 try {
-                  final bytes = await file.readAsBytes();
+                  final bytes = await _currentFile.readAsBytes();
                   if (context.mounted) {
-                    Navigator.of(context).push(
+                    await Navigator.of(context).push(
                       MaterialPageRoute(
                         builder: (context) => EditorScreen(
                           pdfBytes: bytes,
-                          pdfName: displayName,
-                          filePath: file.path,
+                          pdfName: _displayName,
+                          filePath: _currentFile.path,
+                          onDocumentRenamed: (renamed) {
+                            if (mounted) {
+                              setState(() {
+                                _currentFile = File(renamed.filePath);
+                                _displayName = renamed.displayName;
+                                _viewerRevision++;
+                              });
+                            }
+                          },
                         ),
                       ),
                     );
@@ -7313,20 +7855,25 @@ class PdfReaderScreen extends StatelessWidget {
               tooltip: getStr('share_document'),
               onPressed: () => Share.shareXFiles([
                 XFile(
-                  file.path,
+                  _currentFile.path,
                   mimeType: 'application/pdf',
-                  name: getPdfDisplayName(file),
+                  name: _displayName,
                 ),
-              ], subject: getPdfDisplayName(file)),
+              ], subject: _displayName),
             ),
           ],
         ),
         body: Directionality(
           textDirection: TextDirection.ltr,
           child: SfPdfViewer.file(
-            file,
-            canShowScrollHead: false,
+            _currentFile,
+            key: ValueKey('reader_$_viewerRevision'),
+            canShowScrollHead: true,
+            canShowScrollStatus: false,
             scrollDirection: PdfScrollDirection.vertical,
+            enableDoubleTapZooming: true,
+            maxZoomLevel: 6.0,
+            interactionMode: PdfInteractionMode.pan,
             enableTextSelection: false,
             enableDocumentLinkAnnotation: false,
           ),

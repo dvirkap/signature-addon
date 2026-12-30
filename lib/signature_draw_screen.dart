@@ -31,6 +31,7 @@ class _SignatureDrawScreenState extends State<SignatureDrawScreen> {
   final List<DrawStroke> _strokes = [];
   final List<DrawStroke> _redoStack = [];
   DrawStroke? _currentStroke;
+  bool _isSaving = false;
 
   // Tool settings
   bool _isEraser = false;
@@ -165,6 +166,7 @@ class _SignatureDrawScreenState extends State<SignatureDrawScreen> {
   }
 
   Future<void> _saveAndReturn() async {
+    if (_isSaving) return;
     if (!_hasValidDrawing()) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -176,10 +178,18 @@ class _SignatureDrawScreenState extends State<SignatureDrawScreen> {
       return;
     }
 
-    // Export cropped signature image
-    final Uint8List? pngBytes = await _exportCroppedSignature();
-    if (pngBytes != null && mounted) {
-      Navigator.pop(context, pngBytes);
+    _isSaving = true;
+    try {
+      // Export cropped signature image
+      final Uint8List? pngBytes = await _exportCroppedSignature();
+      if (pngBytes != null && mounted) {
+        Navigator.pop(context, pngBytes);
+        return;
+      }
+    } finally {
+      if (mounted) {
+        _isSaving = false;
+      }
     }
   }
 
@@ -250,9 +260,14 @@ class _SignatureDrawScreenState extends State<SignatureDrawScreen> {
 
     final picture = recorder.endRecording();
     final ui.Image image = await picture.toImage(targetWidth, targetHeight);
+    picture.dispose();
 
-    final ByteData? byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-    return byteData?.buffer.asUint8List();
+    try {
+      final ByteData? byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+      return byteData?.buffer.asUint8List();
+    } finally {
+      image.dispose();
+    }
   }
 
   static void _paintStroke(Canvas canvas, DrawStroke stroke) {

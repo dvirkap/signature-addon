@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'app_theme.dart';
 import 'iap_service.dart';
 import 'main.dart'; // For getStr, appLanguage, isRtl, SignatureStorage, getSignatureLabel
@@ -200,6 +201,54 @@ class _BatchSignDialogState extends State<BatchSignDialog> {
                     if (processed != null && mounted) {
                       await SignatureStorage.saveSignature(processed, process: false);
                       await _loadSignatures();
+                    }
+                  },
+                  secondaryActionLabel: getStr('gallery'),
+                  secondaryActionIcon: Icons.photo_library_outlined,
+                  onSecondaryAction: () async {
+                    final picker = ImagePicker();
+                    final XFile? image = await picker.pickImage(
+                      source: ImageSource.gallery,
+                      maxWidth: 2048,
+                      maxHeight: 2048,
+                    );
+                    if (image != null) {
+                      final bytes = await image.readAsBytes();
+                      if (!context.mounted) return;
+                      final processed = await Navigator.push<Uint8List>(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => SignatureCropEditorScreen(imageBytes: bytes),
+                        ),
+                      );
+                      if (processed != null && mounted) {
+                        await SignatureStorage.saveSignature(processed, process: false);
+                        await _loadSignatures();
+                      }
+                    }
+                  },
+                  tertiaryActionLabel: getStr('camera'),
+                  tertiaryActionIcon: Icons.camera_alt_outlined,
+                  onTertiaryAction: () async {
+                    final picker = ImagePicker();
+                    final XFile? image = await picker.pickImage(
+                      source: ImageSource.camera,
+                      maxWidth: 2048,
+                      maxHeight: 2048,
+                    );
+                    if (image != null) {
+                      final bytes = await image.readAsBytes();
+                      if (!context.mounted) return;
+                      final processed = await Navigator.push<Uint8List>(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => SignatureCropEditorScreen(imageBytes: bytes),
+                        ),
+                      );
+                      if (processed != null && mounted) {
+                        await SignatureStorage.saveSignature(processed, process: false);
+                        await _loadSignatures();
+                      }
                     }
                   },
                 )
